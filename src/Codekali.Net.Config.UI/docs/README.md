@@ -133,6 +133,7 @@ builder.Services.AddConfigUI(options =>
 
 Supported keywords: `type`, `required`, `properties`, `additionalProperties`, `minLength`, `maxLength`, `pattern`, `minimum`, `maximum`, `enum`, `minItems`, `maxItems`.
 
+
 ---
 
 ## Configuration Assertion Runner
@@ -177,11 +178,26 @@ builder.Services.AddSingleton<IConfigurationTest, ProductionChecks>();
 
 The middleware returns **404** outside an allowed environment — it does not expose its existence. For non-development use, always set `AllowedEnvironments` and configure either `AccessToken` or `AuthorizationPolicy`.
 
+
+
+---
+
+
+---
+
+
+---
+
+
+---
+
+
 ---
 
 ## Target Frameworks
 
 `net8.0` · `netstandard2.1`
+
 
 ---
 
