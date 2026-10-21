@@ -1,7 +1,9 @@
 using Codekali.Net.Config.UI.Interfaces;
 using Codekali.Net.Config.UI.Models;
+using Codekali.Net.Config.UI.Models.Constants;
 using Codekali.Net.Config.UI.Services;
 using Microsoft.AspNetCore.Http;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -122,8 +124,28 @@ namespace Codekali.Net.Config.UI.Middleware
 
         private async Task GetAuditAsync(HttpContext ctx, string fileName)
         {
-            var result = await _audit.GetEntriesAsync(fileName, ctx.RequestAborted).ConfigureAwait(false);
+            // Optional date-range filter — ?from=2026-01-01&to=2026-12-31
+            var from = ParseTimestamp(ctx.Request.Query["from"].ToString());
+            var to = ParseTimestamp(ctx.Request.Query["to"].ToString());
+
+            var result = from.HasValue || to.HasValue
+                ? await _audit.GetEntriesAsync(fileName, from, to, ctx.RequestAborted).ConfigureAwait(false)
+                : await _audit.GetEntriesAsync(fileName, ctx.RequestAborted).ConfigureAwait(false);
+
             await RespondAsync(ctx, result).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Parses an optional ISO-8601 timestamp query parameter.
+        /// Returns null when the value is empty or cannot be parsed.
+        /// </summary>
+        private static DateTimeOffset? ParseTimestamp(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return null;
+            return DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed)
+                ? parsed
+                : null;
         }
 
         private async Task GetBackupDiffAsync(HttpContext ctx, string fileName)
@@ -392,6 +414,12 @@ namespace Codekali.Net.Config.UI.Middleware
 
         private static async Task RespondAsync<T>(HttpContext ctx, OperationResult<T> result)
         {
+            if (result.IsConflict)
+            {
+                await RespondConflictAsync(ctx, result.Error).ConfigureAwait(false);
+                return;
+            }
+
             ctx.Response.StatusCode = result.IsSuccess ? StatusCodes.Status200OK : StatusCodes.Status400BadRequest;
             await ConfigUIMiddlewareHelpers.WriteJsonAsync(ctx, result.IsSuccess
                 ? (object)new { success = true, data = result.Value }
@@ -400,10 +428,31 @@ namespace Codekali.Net.Config.UI.Middleware
 
         private static async Task RespondAsync(HttpContext ctx, OperationResult result)
         {
+            if (result.IsConflict)
+            {
+                await RespondConflictAsync(ctx, result.Error).ConfigureAwait(false);
+                return;
+            }
+
             ctx.Response.StatusCode = result.IsSuccess ? StatusCodes.Status200OK : StatusCodes.Status400BadRequest;
             await ConfigUIMiddlewareHelpers.WriteJsonAsync(ctx, result.IsSuccess
                 ? (object)new { success = true }
                 : new { success = false, error = result.Error }).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Responds with HTTP 409 Conflict and a <c>Retry-After</c> header.
+        /// Used when another writer holds the per-file lock and the current request
+        /// could not acquire it within the configured timeout.
+        /// </summary>
+        private static async Task RespondConflictAsync(HttpContext ctx, string? message)
+        {
+            ctx.Response.StatusCode = StatusCodes.Status409Conflict;
+            ctx.Response.Headers["Retry-After"] =
+                ((int)ConfigUIConstants.WriteLockTimeout.TotalSeconds).ToString();
+            await ConfigUIMiddlewareHelpers.WriteJsonAsync(ctx,
+                new { success = false, error = message ?? "The file is locked by another write." })
+                .ConfigureAwait(false);
         }
 
         private static async Task BadRequestAsync(HttpContext ctx, string message)

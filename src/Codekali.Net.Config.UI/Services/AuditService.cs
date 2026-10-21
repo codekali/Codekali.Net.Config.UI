@@ -20,6 +20,14 @@ internal sealed class AuditService(
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim>
         _locks = new();
 
+    /// <summary>
+    /// The date stamp of the currently active audit log, keyed by log path.
+    /// When the day changes, the existing log is archived to
+    /// <c>{name}.audit.{yyyy-MM-dd}.jsonl</c> — one JSON object per line — and
+    /// the active log starts empty.
+    /// </summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _logDates = new();
+
     public async Task RecordAsync(string fileName, AuditOperation operation,
         string keyPath, string? oldValue, string? newValue, CancellationToken ct = default)
     {
@@ -51,19 +59,127 @@ internal sealed class AuditService(
                 try { entries = JsonSerializer.Deserialize<List<AuditEntry>>(raw, _opts) ?? []; }
                 catch { /* corrupt file — start fresh */ }
             }
+
+            // Rotate before the new entry is added, so the archive contains only
+            // the entries from the previous day. When a rotation happens the
+            // active log starts empty — the archived entries are not carried over.
+            if (RotateIfDayChanged(auditPath, entries))
+                entries.Clear();
+
             entries.Insert(0, entry); // newest first
+
+            // Trim the log so it cannot grow without bound. The newest entries are
+            // kept — the oldest are dropped first.
+            var max = options.MaxAuditLogEntries;
+            if (max > 0 && entries.Count > max)
+            {
+                var removed = entries.Count - max;
+                entries.RemoveRange(max, removed);
+                logger.LogDebug(
+                    "Trimmed {Count} old audit entries for {File} (max {Max}).",
+                    removed, fileName, max);
+            }
+
             await repository.WriteAllTextAsync(auditPath,
                 JsonSerializer.Serialize(entries, _opts), ct).ConfigureAwait(false);
         }
         finally { sem.Release(); }
     }
 
+    /// <summary>
+    /// Archives the active audit log to a dated sidecar file when the calendar day
+    /// has changed since the last write. The archive is written as JSON Lines so it
+    /// can be streamed without loading the whole file into memory.
+    /// </summary>
+    /// <returns>
+    /// <c>true</c> when a rotation was performed and the active log must be reset;
+    /// <c>false</c> otherwise.
+    /// </returns>
+    private bool RotateIfDayChanged(string auditPath, List<AuditEntry> previousEntries)
+    {
+        try
+        {
+            var today = DateTime.UtcNow.ToString("yyyy-MM-dd");
+
+            if (_logDates.TryGetValue(auditPath, out var currentDate) && currentDate == today)
+                return false;   // same day — nothing to rotate
+
+            var previousDate = currentDate;
+            _logDates[auditPath] = today;
+
+            // First write of the session for this file — there is no previous
+            // archive to create, and the existing log (if any) predates us.
+            if (previousDate is null) return false;
+
+            // Nothing accumulated under the previous day — nothing to archive.
+            if (previousEntries.Count == 0) return false;
+
+            var archivePath = auditPath.Replace(
+                ".audit.json", $".audit.{previousDate}.jsonl", StringComparison.OrdinalIgnoreCase);
+
+            if (File.Exists(archivePath)) return false;   // already archived for that day
+
+            var lines = string.Join(
+                Environment.NewLine,
+                previousEntries.Select(e => JsonSerializer.Serialize(e, _opts)));
+
+            File.WriteAllText(archivePath, lines);
+            logger.LogInformation("Rotated audit log for {Path} to {ArchivePath}",
+                auditPath, archivePath);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            // Rotation is best-effort — a failure here must never lose an audit entry.
+            logger.LogWarning(ex, "Failed to rotate audit log {AuditPath}", auditPath);
+            return false;
+        }
+    }
+
     public async Task<OperationResult<IReadOnlyList<AuditEntry>>> GetEntriesAsync(
         string fileName, CancellationToken ct = default)
     {
-        var auditPath = repository.ResolvePath(fileName + ".audit.json");
+        var all = await ReadAllEntriesAsync(fileName, ct).ConfigureAwait(false);
+        if (!all.IsSuccess) return all;
+        return OperationResult<IReadOnlyList<AuditEntry>>.Success(all.Value!);
+    }
+
+    public async Task<OperationResult<IReadOnlyList<AuditEntry>>> GetEntriesAsync(
+        string fileName, DateTimeOffset? from, DateTimeOffset? to,
+        CancellationToken ct = default)
+    {
+        var all = await ReadAllEntriesAsync(fileName, ct).ConfigureAwait(false);
+        if (!all.IsSuccess) return all;
+
+        IEnumerable<AuditEntry> query = all.Value!;
+        if (from.HasValue)
+            query = query.Where(e => e.Timestamp >= from.Value);
+        if (to.HasValue)
+            query = query.Where(e => e.Timestamp <= to.Value);
+
+        return OperationResult<IReadOnlyList<AuditEntry>>.Success(query.ToList());
+    }
+
+    /// <summary>
+    /// Reads and deserialises the whole audit log for <paramref name="fileName"/>.
+    /// </summary>
+    private async Task<OperationResult<IReadOnlyList<AuditEntry>>> ReadAllEntriesAsync(
+        string fileName, CancellationToken ct)
+    {
+        string auditPath;
+        try
+        {
+            auditPath = repository.ResolvePath(fileName + ".audit.json");
+        }
+        catch (ArgumentException ex)
+        {
+            logger.LogWarning("Rejected audit read of '{FileName}': {Reason}", fileName, ex.Message);
+            return OperationResult<IReadOnlyList<AuditEntry>>.Failure(ex.Message);
+        }
+
         if (!repository.FileExists(auditPath))
             return OperationResult<IReadOnlyList<AuditEntry>>.Success([]);
+
         try
         {
             var raw = await repository.ReadAllTextAsync(auditPath, ct).ConfigureAwait(false);

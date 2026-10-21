@@ -55,6 +55,7 @@ builder.Services.AddConfigUI(options =>
     options.ConfigDirectory          = null;                    // defaults to cwd
     options.BackupVersionPrefix      = "v1";                   // e.g. produces v1.3.bak
     options.EnableAuditLogging       = true;
+    options.MaxAuditLogEntries       = 500;                    // 0 = no trimming
     options.ForwardAuditToLogger     = false;
     options.SchemaPath               = "appsettings.schema.json";
 });
@@ -190,6 +191,34 @@ The middleware returns **404** outside an allowed environment — it does not ex
 
 ---
 
+## Audit log retention
+
+The per-file `.audit.json` log is trimmed automatically so it never grows without bound:
+
+```csharp
+builder.Services.AddConfigUI(options =>
+{
+    options.EnableAuditLogging = true;
+    options.MaxAuditLogEntries = 500;   // keep the 500 newest entries
+});
+```
+
+Set `MaxAuditLogEntries = 0` to disable trimming. The log can also be filtered by date range, which keeps the response small on long-lived files:
+
+```
+GET /config-ui/api/files/appsettings.json/audit?from=2026-01-01&to=2026-12-31
+```
+
+### Audit log rotation
+
+When the calendar day changes, the active log is archived to a dated sidecar file and the active log starts fresh:
+
+```
+appsettings.json.audit.json          ← active log
+appsettings.json.audit.2026-01-14.jsonl ← archive (JSON Lines — one entry per line)
+```
+
+The archive is written as JSON Lines so it can be streamed or piped into a log shipper without loading the whole file into memory. Rotation is best-effort: if it fails, the audit entry is still recorded in the active log.
 
 ---
 

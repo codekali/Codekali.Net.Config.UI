@@ -157,6 +157,37 @@ public sealed class ConfigUIOptions
     public bool ForwardAuditToLogger { get; set; } = false;
 
     /// <summary>
+    /// Maximum number of audit log entries to retain per file (default: 500).
+    /// Set to 0 or negative to disable trimming.
+    /// </summary>
+    public int MaxAuditLogEntries { get; set; } = 500;
+
+    /// <summary>
+    /// Optional IP allow-list for network-level restriction
+    /// (e.g. <c>["127.0.0.1", "192.168.1.0/24"]</c>).
+    /// When set, requests must originate from an allowed IP to reach the Config UI.
+    /// Defaults to <c>null</c> (no IP filtering).
+    /// </summary>
+    public IReadOnlyList<string>? AllowedHosts { get; set; }
+
+    /// <summary>
+    /// Maximum number of backup files to retain per appsettings file (default: 10).
+    /// Set to 0 or negative to disable pruning.
+    /// </summary>
+    public int MaxBackupsPerFile { get; set; } = 10;
+
+    /// <summary>
+    /// Number of days to retain backup files (default: 30).
+    /// Set to 0 or negative to disable automatic cleanup.
+    /// </summary>
+    public int BackupRetentionDays { get; set; } = 30;
+
+    /// <summary>
+    /// Base URL for a self-hosted Monaco Editor (e.g. <c>"https://mycdn.com/monaco"</c>).
+    /// When set, overrides the default jsDelivr CDN URL. Defaults to <c>null</c>.
+    /// </summary>
+    public string? MonacoBaseUrl { get; set; }
+    /// <summary>
     /// Absolute or relative path to a JSON Schema file (draft-07 subset).
     /// When set, the UI validates the current file against the schema on load
     /// and before every save, surfacing violations inline in the tree view.
