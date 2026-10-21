@@ -7,7 +7,7 @@
     <title>Config UI — Codekali</title>
     <link rel="stylesheet" href="__CONFIG_UI_PATH_PREFIX__/css/NetConfigUI.css">
     <link rel="stylesheet" data-name="vs/editor/editor.main"
-          href="https://cdn.jsdelivr.net/npm/monaco-editor@0.47.0/min/vs/editor/editor.main.css">
+          href="__CONFIG_UI_MONACO_BASE_URL__/vs/editor/editor.main.css">
 </head>
 <body>
     <div class="app">
@@ -131,6 +131,18 @@
 
                         <!-- Schema violations banner — shown after validate call -->
                         <div id="schema-violations" class="hidden" style="padding:8px 16px;background:var(--bg2);border-bottom:2px solid var(--red);flex-shrink:0"></div>
+
+                        <!-- IOptions reload warning banner — shown when ShowReloadWarning is enabled -->
+                        <div id="reload-warning-banner" class="hidden" role="alert"
+                             style="padding:8px 16px;background:var(--bg2);border-bottom:2px solid var(--yellow);flex-shrink:0;display:none;align-items:center;gap:8px">
+                            <span style="font-size:12px;color:var(--text)">
+                                ⚠ Changes require <code>IOptionsSnapshot&lt;T&gt;</code> or <code>IOptionsMonitor&lt;T&gt;</code>
+                                to take effect without a restart — plain <code>IOptions&lt;T&gt;</code> is a startup snapshot.
+                            </span>
+                            <button class="btn btn-ghost btn-sm" style="margin-left:auto"
+                                    aria-label="Dismiss reload warning"
+                                    onclick="dismissReloadWarning()">✕</button>
+                        </div>
 
                         <!-- Tree view -->
                         <div id="tree-view" class="tree hidden"></div>
@@ -355,11 +367,12 @@
         window.CONFIG_UI_API_BASE = '__CONFIG_UI_PATH_PREFIX__/api';
         window.READONLY = '__CONFIG_UI_READONLY__' === 'true';
         window.AUDIT_ENABLED = '__CONFIG_UI_AUDIT_ENABLED__' === 'true';
+        window.SHOW_RELOAD_WARNING = '__CONFIG_UI_SHOW_RELOAD_WARNING__' === 'true';
         window.CONFIG_UI_ACCESS_TOKEN = '__CONFIG_UI_ACCESS_TOKEN__';
     </script>
-    <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.47.0/min/vs/loader.js"></script>
+    <script src="__CONFIG_UI_MONACO_BASE_URL__/vs/loader.js"></script>
     <script>
-        require.config({ paths: { vs: 'https://cdn.jsdelivr.net/npm/monaco-editor@0.47.0/min/vs' } });
+        require.config({ paths: { vs: '__CONFIG_UI_MONACO_BASE_URL__/vs' } });
         window.monacoReady = new Promise((resolve, reject) => {
             require(['vs/editor/editor.main'], function (m) { resolve(m); },
                 function (e) { console.warn('[ConfigUI] Monaco CDN failed — fallback active.', e); reject(e); });

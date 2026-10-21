@@ -59,6 +59,7 @@ builder.Services.AddConfigUI(options =>
     options.MaxAuditLogEntries       = 500;                    // 0 = no trimming
     options.ForwardAuditToLogger     = false;
     options.SchemaPath               = "appsettings.schema.json";
+    options.MonacoBaseUrl            = null;                   // e.g. "https://cdn.internal/monaco"
 });
 ```
 
@@ -253,6 +254,22 @@ The archive is written as JSON Lines so it can be streamed or piped into a log s
 
 ---
 
+## Air-gapped and offline environments
+
+The raw JSON editor loads Monaco Editor from jsDelivr. In an air-gapped environment, point the library at a self-hosted copy:
+
+```csharp
+builder.Services.AddConfigUI(options =>
+{
+    options.MonacoBaseUrl = "https://cdn.internal/monaco";
+});
+```
+
+The base URL may be the root of a Monaco distribution or the full `.../min` path — both are handled. The loader, the editor stylesheet, and the `vs` module path are all rewritten to point at the override.
+
+If the CDN cannot be reached at all, the UI **falls back automatically to a plain `<textarea>` raw editor** and shows a warning badge. The tree editor, diff view, and every other feature keep working — only the syntax highlighting and bracket matching are lost. The same fallback also covers a transient CDN outage on a normal network.
+
+For a fully offline deployment, mirror the Monaco distribution on your own network and set `MonacoBaseUrl`; the library itself has no other external dependency at runtime.
 
 ---
 

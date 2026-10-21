@@ -22,9 +22,33 @@ namespace Codekali.Net.Config.UI.Middleware
             html = html.Replace("__CONFIG_UI_READONLY__", _options.ReadOnly.ToString().ToLower());
             html = html.Replace("__CONFIG_UI_AUDIT_ENABLED__", _options.EnableAuditLogging.ToString().ToLower());
             html = html.Replace("__CONFIG_UI_ACCESS_TOKEN__", _options.AccessToken ?? string.Empty);
+            html = html.Replace("__CONFIG_UI_SHOW_RELOAD_WARNING__", _options.ShowReloadWarning.ToString().ToLower());
+
+            // Inject the Monaco base URL so air-gapped environments can point the
+            // editor at a self-hosted copy instead of the public CDN.
+            html = html.Replace("__CONFIG_UI_MONACO_BASE_URL__", ResolveMonacoBaseUrl(_options));
 
             ctx.Response.ContentType = "text/html; charset=utf-8";
             await ctx.Response.WriteAsync(html, ctx.RequestAborted).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Returns the Monaco Editor base URL to inject into the page.
+        /// Falls back to the public jsDelivr CDN when no override is configured.
+        /// </summary>
+        private static string ResolveMonacoBaseUrl(ConfigUIOptions options)
+        {
+            const string defaultCdn = "https://cdn.jsdelivr.net/npm/monaco-editor@0.47.0/min";
+
+            if (string.IsNullOrWhiteSpace(options.MonacoBaseUrl))
+                return defaultCdn;
+
+            // Normalise: strip any trailing slash so the page can append "/vs/...".
+            var baseUrl = options.MonacoBaseUrl.Trim().TrimEnd('/');
+
+            // A caller may supply the full "…/min" path already, or just the root.
+            // Detect the ".../min" suffix so the JS does not append it twice.
+            return baseUrl.EndsWith("/min", StringComparison.OrdinalIgnoreCase) ? baseUrl : baseUrl + "/min";
         }
 
         public static async Task ServeEmbeddedResourceAsync(HttpContext ctx, string subPath)
