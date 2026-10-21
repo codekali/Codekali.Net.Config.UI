@@ -328,6 +328,9 @@ Because the writer never re-emits the document, the result is that a file contai
 
 `net8.0` · `netstandard2.1`
 
+**Minimum host requirements:** a host that can run ASP.NET Core 8.0 or later. The `netstandard2.1` target exists for hosts that are not on .NET 8, and it needs a runtime that provides `System.Text.Json` 8.0.5 or later and `Microsoft.Extensions.*` 8.0.0 or later (both are declared as package dependencies and resolved automatically).
+
+`File.Move(source, destination, overwrite: true)` is not available on `netstandard2.1`, so on that target the atomic write falls back to a delete-then-move sequence. The result is identical from the caller's perspective.
 
 ---
 
