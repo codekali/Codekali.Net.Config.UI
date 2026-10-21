@@ -55,6 +55,8 @@ builder.Services.AddConfigUI(options =>
     options.EnableAutoToken          = false;
     options.ConfigDirectory          = null;                    // defaults to cwd
     options.BackupVersionPrefix      = "v1";                   // e.g. produces v1.3.bak
+    options.MaxBackupsPerFile        = 10;                     // 0 = no limit
+    options.BackupRetentionDays      = 30;                     // 0 = no expiry
     options.EnableAuditLogging       = true;
     options.MaxAuditLogEntries       = 500;                    // 0 = no trimming
     options.ForwardAuditToLogger     = false;
@@ -220,6 +222,23 @@ When the list is set, a request from an address that is not on it receives **404
 
 ---
 
+## Backup strategy
+
+Timestamped `.bak` files accumulate alongside your appsettings files. A retention policy prunes them automatically so a busy machine or CI runner does not fill up with disk.
+
+```csharp
+builder.Services.AddConfigUI(options =>
+{
+    options.MaxBackupsPerFile   = 10;   // keep the 10 newest backups per file
+    options.BackupRetentionDays = 30;   // delete backups older than 30 days
+});
+```
+
+Both limits are applied whenever a backup is created, and either can be disabled by setting it to `0`. The policy is best-effort — a failure to prune never fails the backup itself.
+
+**Recommended strategy for CI and shared machines:** set `MaxBackupsPerFile` low (5–10) and `BackupRetentionDays` to a short window (7–14 days). For a developer workstation, the defaults (10 files / 30 days) are usually enough.
+
+Backups can also be pruned manually from the UI — the Backups tab has a delete action per entry, and the API exposes `DELETE /config-ui/api/files/{file}/backup?path={name}`.
 
 ---
 
