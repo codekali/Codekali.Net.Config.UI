@@ -49,6 +49,7 @@ builder.Services.AddConfigUI(options =>
     options.AccessToken              = "your-secret-token";
     options.AuthorizationPolicy      = "ConfigUIAccess";        // OR use AccessToken, not both
     options.AllowedEnvironments      = ["Development", "Staging"];   // defaults to ["Development"]
+    options.AllowedHosts             = null;                   // e.g. ["127.0.0.1", "192.168.1.0/24"]
     options.MaskSensitiveValues      = true;
     options.ReadOnly                 = false;
     options.EnableAutoToken          = false;
@@ -178,6 +179,36 @@ builder.Services.AddSingleton<IConfigurationTest, ProductionChecks>();
 ## Security
 
 The middleware returns **404** outside an allowed environment — it does not expose its existence. For non-development use, always set `AllowedEnvironments` and configure either `AccessToken` or `AuthorizationPolicy`.
+
+### Production hardening checklist
+
+Before enabling the Config UI outside development, work through this list:
+
+| # | Check | How |
+|---|-------|-----|
+| 1 | **Environment is locked down** | `AllowedEnvironments` should list only the environments you intend to expose. The default is `["Development"]` — never widen it to `["*"]` in production. |
+| 2 | **Authentication is on** | Set `AccessToken` **or** `AuthorizationPolicy`. With neither, the UI is completely unauthenticated and anyone who can reach the endpoint can read your configuration. |
+| 3 | **Network restriction** | Set `AllowedHosts` to the IP ranges or CIDR blocks that should have access, e.g. `["127.0.0.1", "10.0.0.0/8"]`. Requests from other addresses receive a bare 404. |
+| 4 | **Secrets stay masked** | Keep `MaskSensitiveValues = true` (the default). Values whose key name contains `password`, `secret`, `token`, `apikey` or `connectionstring` are masked until explicitly revealed. |
+| 5 | **Read-only where possible** | `ReadOnly = true` rejects every write endpoint with HTTP 403. Use this if developers only need to *inspect* configuration. |
+| 6 | **Watch the startup log** | Enabling the UI for `Production` logs a prominent `SECURITY WARNING` at startup. If you also see a second warning about no token and no policy, the UI is unauthenticated. |
+| 7 | **Keep the audit trail** | Set `EnableAuditLogging = true` so every change is recorded in the per-file `.audit.json` log. |
+
+> ⚠️ Enabling the Config UI in `Production` exposes your application's configuration over HTTP. Treat it as a privileged endpoint.
+
+### IP allow-list
+
+`AllowedHosts` restricts access at the network level. It accepts plain IP addresses, CIDR blocks, and `localhost`:
+
+```csharp
+builder.Services.AddConfigUI(options =>
+{
+    options.AllowedEnvironments = ["Staging", "Production"];
+    options.AllowedHosts = ["127.0.0.1", "::1", "10.20.30.0/24", "localhost"];
+});
+```
+
+When the list is set, a request from an address that is not on it receives **404** — the same response as a disallowed environment, so the UI's existence is not leaked. If your app sits behind a reverse proxy, the first entry of `X-Forwarded-For` is used as the client address.
 
 
 ### Write safety

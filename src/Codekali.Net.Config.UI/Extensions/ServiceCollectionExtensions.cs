@@ -73,12 +73,46 @@ public static class ServiceCollectionExtensions
     public static IApplicationBuilder UseConfigUI(this IApplicationBuilder app)
     {
         var options = app.ApplicationServices.GetRequiredService<ConfigUIOptions>();
-        
+
+        var logger = app.ApplicationServices
+            .GetRequiredService<ILoggerFactory>()
+            .CreateLogger(nameof(ServiceCollectionExtensions));
+
+        WarnIfProductionEnabled(options, logger);
+
         if (options.EnableAutoToken)
             ResolveAutoToken(app, options);
 
         app.UseMiddleware<ConfigUIMiddleware>();
         return app;
+    }
+
+    // ── Production safety warning ───────────────────────────────────────────
+
+    /// <summary>
+    /// Emits a prominent warning when the Config UI is enabled for the
+    /// <c>Production</c> environment. The Config UI exposes configuration values
+    /// (including masked-sensitive ones) to anyone who can reach the endpoint,
+    /// so enabling it in production should always be a deliberate decision.
+    /// </summary>
+    private static void WarnIfProductionEnabled(ConfigUIOptions options, ILogger logger)
+    {
+        if (!options.AllowedEnvironments.Contains("Production", StringComparer.OrdinalIgnoreCase))
+            return;
+
+        logger.LogWarning(
+            "[ConfigUI] SECURITY WARNING — the Config UI is enabled for the 'Production' " +
+            "environment (AllowedEnvironments includes \"Production\"). This exposes your " +
+            "application configuration over HTTP. Ensure AccessToken or AuthorizationPolicy " +
+            "is set, and that AllowedHosts restricts access to trusted networks.");
+
+        if (string.IsNullOrWhiteSpace(options.AccessToken) &&
+            string.IsNullOrWhiteSpace(options.AuthorizationPolicy))
+        {
+            logger.LogWarning(
+                "[ConfigUI] SECURITY WARNING — no AccessToken and no AuthorizationPolicy are " +
+                "configured. The Config UI is therefore completely unauthenticated.");
+        }
     }
 
     // ── Auto-token resolution (only called when EnableAutoToken = true) ───────

@@ -59,6 +59,15 @@ internal sealed class ConfigUIMiddleware(
             return;
         }
 
+        // ── IP allow-list guard ────────────────────────────────────────────
+        // Applied after the environment gate so that a disallowed environment
+        // still returns a bare 404 without leaking any detail.
+        if (!ConfigUIMiddlewareHelpers.IsAllowedHost(context.Request, options))
+        {
+            context.Response.StatusCode = 404;
+            return;
+        }
+
         // ── Serve index shell before token check ──
         // Token is embedded in the HTML itself, so it must load unauthenticated.
         // All API calls it makes will still be authenticated via X-Config-Token header.
