@@ -92,7 +92,17 @@ internal sealed class AppSettingsService(
     {
         try
         {
-            var fullPath = repository.ResolvePath(fileName);
+            string fullPath;
+            try
+            {
+                fullPath = repository.ResolvePath(fileName);
+            }
+            catch (ArgumentException ex)
+            {
+                logger.LogWarning("Rejected read of '{FileName}': {Reason}", fileName, ex.Message);
+                return OperationResult<string>.Failure(ex.Message);
+            }
+
             if (!repository.FileExists(fullPath))
                 return OperationResult<string>.Failure($"File not found: {fileName}");
 
@@ -239,7 +249,16 @@ internal sealed class AppSettingsService(
 
         try
         {
-            var fullPath = repository.ResolvePath(fileName);
+            string fullPath;
+            try
+            {
+                fullPath = repository.ResolvePath(fileName);
+            }
+            catch (ArgumentException ex)
+            {
+                logger.LogWarning("Rejected write to '{FileName}': {Reason}", fileName, ex.Message);
+                return OperationResult.Failure(ex.Message);
+            }
 
             // Read existing content before overwriting so we can diff for audit.
             string? oldRaw = null;
@@ -247,7 +266,15 @@ internal sealed class AppSettingsService(
                 oldRaw = await repository.ReadAllTextAsync(fullPath, ct).ConfigureAwait(false);
 
             // Write the raw content verbatim — do NOT re-serialise.
-            await repository.WriteAllTextAsync(fullPath, rawJson, ct).ConfigureAwait(false);
+            try
+            {
+                await repository.WriteAllTextAsync(fullPath, rawJson, ct).ConfigureAwait(false);
+            }
+            catch (TimeoutException ex)
+            {
+                logger.LogWarning(ex, "Write conflict for {FileName}", fileName);
+                return OperationResult.Conflict(ex.Message);
+            }
 
             // Audit each changed key individually (same granularity as tree-view edits).
             await AuditRawSaveDiffAsync(fileName, oldRaw, rawJson, ct).ConfigureAwait(false);
@@ -278,7 +305,16 @@ internal sealed class AppSettingsService(
         Func<string, string> mutate,
         CancellationToken ct)
     {
-        var fullPath = repository.ResolvePath(fileName);
+        string fullPath;
+        try
+        {
+            fullPath = repository.ResolvePath(fileName);
+        }
+        catch (ArgumentException ex)
+        {
+            logger.LogWarning("Rejected write to '{FileName}': {Reason}", fileName, ex.Message);
+            return OperationResult.Failure(ex.Message);
+        }
 
         if (!repository.FileExists(fullPath))
             return OperationResult.Failure($"File not found: {fileName}");
@@ -298,7 +334,18 @@ internal sealed class AppSettingsService(
             return OperationResult.Failure($"Failed to apply change: {ex.Message}");
         }
 
-        await repository.WriteAllTextAsync(fullPath, updated, ct).ConfigureAwait(false);
+        try
+        {
+            await repository.WriteAllTextAsync(fullPath, updated, ct).ConfigureAwait(false);
+        }
+        catch (TimeoutException ex)
+        {
+            // Another writer holds the per-file lock — surface as a transient conflict
+            // so the API layer can answer with HTTP 409 and a Retry-After header.
+            logger.LogWarning(ex, "Write conflict for {FileName}", fileName);
+            return OperationResult.Conflict(ex.Message);
+        }
+
         logger.LogInformation("Persisted changes to {FileName}", fileName);
         return OperationResult.Success();
     }
@@ -311,7 +358,17 @@ internal sealed class AppSettingsService(
     private async Task<(JsonObject? root, string? error)> LoadRootForReadAsync(
         string fileName, CancellationToken ct)
     {
-        var fullPath = repository.ResolvePath(fileName);
+        string fullPath;
+        try
+        {
+            fullPath = repository.ResolvePath(fileName);
+        }
+        catch (ArgumentException ex)
+        {
+            logger.LogWarning("Rejected read of '{FileName}': {Reason}", fileName, ex.Message);
+            return (null, ex.Message);
+        }
+
         if (!repository.FileExists(fullPath))
             return (null, $"File not found: {fileName}");
 

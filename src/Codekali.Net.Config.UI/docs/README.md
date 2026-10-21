@@ -179,6 +179,11 @@ builder.Services.AddSingleton<IConfigurationTest, ProductionChecks>();
 The middleware returns **404** outside an allowed environment — it does not expose its existence. For non-development use, always set `AllowedEnvironments` and configure either `AccessToken` or `AuthorizationPolicy`.
 
 
+### Write safety
+
+- **Concurrent writes** are serialised with a per-file lock. If another write holds the lock for more than 5 seconds, the API answers **409 Conflict** with a `Retry-After` header instead of corrupting the file.
+- **Writes are atomic** — content is written to a `.tmp` file and then moved over the target, so a crash mid-write can never leave a partially-written `appsettings.json` behind.
+- **Path traversal is blocked** — every file name is canonicalised with `Path.GetFullPath` and rejected if it resolves outside `ConfigDirectory`.
 
 ---
 

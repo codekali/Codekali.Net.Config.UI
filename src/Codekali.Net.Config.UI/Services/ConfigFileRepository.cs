@@ -9,9 +9,34 @@ namespace Codekali.Net.Config.UI.Services;
 /// Concrete file system implementation of <see cref="IConfigFileRepository"/>.
 /// This is the only class in the library that directly calls <see cref="File"/> and <see cref="Directory"/> APIs.
 /// </summary>
+/// <remarks>
+/// <para>
+/// <b>Write safety</b> — every write goes through a per-file <see cref="SemaphoreSlim"/>
+/// so that two concurrent writers cannot interleave and corrupt the file, and the
+/// content is written to a temporary file first and then atomically moved into place.
+/// </para>
+/// <para>
+/// <b>Path safety</b> — <see cref="ResolvePath"/> canonicalises the requested file name
+/// with <see cref="Path.GetFullPath(string)"/> and rejects any result that escapes
+/// the configured configuration directory, preventing path-traversal reads and writes.
+/// </para>
+/// </remarks>
 internal sealed class ConfigFileRepository(ConfigUIOptions options, ILogger<ConfigFileRepository> logger) : IConfigFileRepository
 {
     private readonly string _configDirectory = options.ConfigDirectory ?? Directory.GetCurrentDirectory();
+
+    /// <summary>
+    /// The canonical absolute path of the configuration directory. Every resolved path
+    /// is checked against this value to guarantee it stays inside the config folder.
+    /// </summary>
+    private readonly string _canonicalConfigDirectory = Path.GetFullPath(
+        options.ConfigDirectory ?? Directory.GetCurrentDirectory());
+
+    /// <summary>
+    /// One lock per file path — prevents concurrent writes to the same file from
+    /// interleaving and corrupting it.
+    /// </summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> _writeLocks = new();
 
     /// <inheritdoc/>
     public IEnumerable<string> DiscoverFiles()
@@ -40,7 +65,72 @@ internal sealed class ConfigFileRepository(ConfigUIOptions options, ILogger<Conf
     public async Task WriteAllTextAsync(string fullPath, string content, CancellationToken ct = default)
     {
         logger.LogDebug("Writing file: {Path}", fullPath);
-        await File.WriteAllTextAsync(fullPath, content, ct).ConfigureAwait(false);
+
+        var lockKey = Path.GetFullPath(fullPath);
+        var sem = _writeLocks.GetOrAdd(lockKey, _ => new SemaphoreSlim(1, 1));
+
+        // Acquire the per-file lock. A short timeout keeps a stuck writer from
+        // blocking the request pipeline indefinitely.
+        if (!await sem.WaitAsync(ConfigUIConstants.WriteLockTimeout, ct).ConfigureAwait(false))
+        {
+            throw new TimeoutException(
+                $"Timed out after {ConfigUIConstants.WriteLockTimeout.TotalSeconds:F0}s waiting for " +
+                $"exclusive access to '{fullPath}'. Another write is in progress — please retry.");
+        }
+
+        try
+        {
+            await WriteAllTextAtomicAsync(fullPath, content, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            sem.Release();
+        }
+    }
+
+    /// <summary>
+    /// Writes the content to a temporary file in the same directory and then moves it
+    /// over the target path. The move is atomic on Windows and POSIX filesystems, so a
+    /// crash mid-write can never leave a partially-written configuration file behind.
+    /// </summary>
+    private async Task WriteAllTextAtomicAsync(string fullPath, string content, CancellationToken ct)
+    {
+        var directory = Path.GetDirectoryName(fullPath);
+        if (!string.IsNullOrEmpty(directory))
+            Directory.CreateDirectory(directory);
+
+        var tempPath = fullPath + ConfigUIConstants.TempFileSuffix;
+
+        try
+        {
+            await File.WriteAllTextAsync(tempPath, content, ct).ConfigureAwait(false);
+
+            // Move the temporary file over the target. The overwrite overload of
+            // File.Move is atomic on both Windows and POSIX, but it is not available
+            // on netstandard2.1 — so fall back to delete + move there.
+#if NETSTANDARD2_1
+            if (File.Exists(fullPath))
+                File.Delete(fullPath);
+            File.Move(tempPath, fullPath);
+#else
+            try
+            {
+                File.Move(tempPath, fullPath, overwrite: true);
+            }
+            catch (PlatformNotSupportedException)
+            {
+                if (File.Exists(fullPath))
+                    File.Delete(fullPath);
+                File.Move(tempPath, fullPath);
+            }
+#endif
+        }
+        catch
+        {
+            // Never leave a stray .tmp file behind on failure.
+            try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { /* best effort */ }
+            throw;
+        }
     }
 
     /// <inheritdoc/>
@@ -48,7 +138,7 @@ internal sealed class ConfigFileRepository(ConfigUIOptions options, ILogger<Conf
     {
         logger.LogDebug("Copying {Source} -> {Destination}", sourcePath, destinationPath);
         var content = await File.ReadAllTextAsync(sourcePath, ct).ConfigureAwait(false);
-        await File.WriteAllTextAsync(destinationPath, content, ct).ConfigureAwait(false);
+        await WriteAllTextAsync(destinationPath, content, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -61,8 +151,38 @@ internal sealed class ConfigFileRepository(ConfigUIOptions options, ILogger<Conf
             : DateTimeOffset.MinValue;
 
     /// <inheritdoc/>
-    public string ResolvePath(string fileName) =>
-        Path.Combine(_configDirectory, fileName);
+    /// <remarks>
+    /// The file name is canonicalised and verified to remain inside the configured
+    /// configuration directory. A name containing traversal sequences such as
+    /// <c>../../secrets.json</c> is rejected with an <see cref="ArgumentException"/>.
+    /// </remarks>
+    public string ResolvePath(string fileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName))
+            throw new ArgumentException("File name must not be empty.", nameof(fileName));
+
+        // Reject rooted paths outright — a file name must be relative to the config dir.
+        if (Path.IsPathRooted(fileName))
+            throw new ArgumentException(
+                $"Absolute paths are not allowed: '{fileName}'.", nameof(fileName));
+
+        var combined = Path.GetFullPath(Path.Combine(_canonicalConfigDirectory, fileName));
+
+        // The resolved path must sit inside the config directory. Compare with an
+        // ordinal check and a trailing separator so that a sibling folder whose name
+        // merely starts with the config directory name ("/cfg" vs "/cfgsecret") is
+        // not treated as being inside it.
+        var configDirWithSeparator = _canonicalConfigDirectory.EndsWith(Path.DirectorySeparatorChar)
+            ? _canonicalConfigDirectory
+            : _canonicalConfigDirectory + Path.DirectorySeparatorChar;
+
+        if (!combined.StartsWith(configDirWithSeparator, StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException(
+                $"Path traversal detected: '{fileName}' resolves outside the configuration directory.",
+                nameof(fileName));
+
+        return combined;
+    }
 
     /// <inheritdoc/>
     public IEnumerable<string> DiscoverBackups(string fullPath) =>

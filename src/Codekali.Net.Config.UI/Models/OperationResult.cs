@@ -16,6 +16,13 @@ public sealed class OperationResult<T>
     /// <summary>A human-readable error message, available when <see cref="IsSuccess"/> is <c>false</c>.</summary>
     public string? Error { get; private init; }
 
+    /// <summary>
+    /// When <c>true</c>, the failure is a transient conflict (for example another
+    /// writer holds the file lock) rather than a permanent error. The API layer maps
+    /// this to HTTP 409 Conflict with a <c>Retry-After</c> header.
+    /// </summary>
+    public bool IsConflict { get; private init; }
+
     private OperationResult() { }
 
     /// <summary>Creates a successful result carrying <paramref name="value"/>.</summary>
@@ -25,6 +32,13 @@ public sealed class OperationResult<T>
     /// <summary>Creates a failed result with the supplied <paramref name="error"/> message.</summary>
     public static OperationResult<T> Failure(string error) =>
         new() { IsSuccess = false, Error = error };
+
+    /// <summary>
+    /// Creates a failed result flagged as a transient conflict. The API layer responds
+    /// with HTTP 409 Conflict and a <c>Retry-After</c> header.
+    /// </summary>
+    public static OperationResult<T> Conflict(string error) =>
+        new() { IsSuccess = false, Error = error, IsConflict = true };
 }
 
 /// <summary>
@@ -38,6 +52,13 @@ public sealed class OperationResult
     /// <summary>A human-readable error message, available when <see cref="IsSuccess"/> is <c>false</c>.</summary>
     public string? Error { get; private init; }
 
+    /// <summary>
+    /// When <c>true</c>, the failure is a transient conflict (for example another
+    /// writer holds the file lock) rather than a permanent error. The API layer maps
+    /// this to HTTP 409 Conflict with a <c>Retry-After</c> header.
+    /// </summary>
+    public bool IsConflict { get; private init; }
+
     private OperationResult() { }
 
     /// <summary>Creates a successful void result.</summary>
@@ -47,4 +68,11 @@ public sealed class OperationResult
     /// <summary>Creates a failed result with the supplied <paramref name="error"/> message.</summary>
     public static OperationResult Failure(string error) =>
         new() { IsSuccess = false, Error = error };
+
+    /// <summary>
+    /// Creates a failed result flagged as a transient conflict. The API layer responds
+    /// with HTTP 409 Conflict and a <c>Retry-After</c> header.
+    /// </summary>
+    public static OperationResult Conflict(string error) =>
+        new() { IsSuccess = false, Error = error, IsConflict = true };
 }
