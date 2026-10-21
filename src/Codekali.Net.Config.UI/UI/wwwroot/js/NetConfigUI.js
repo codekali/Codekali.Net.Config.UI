@@ -33,8 +33,28 @@ document.addEventListener('DOMContentLoaded', async () => {
       document.getElementById('rs-tab-audit').style.display = 'none';
       document.getElementById('rs-panel-audit').classList.add('hidden');
    }
+   if (window.SHOW_RELOAD_WARNING) showReloadWarning();
    await loadFileList();
 });
+
+// ── IOptions reload warning banner ───────────────────────────────────────
+// Reminds the developer that plain IOptions<T> is a startup snapshot, so
+// changes written through the Config UI only take effect after a restart
+// unless the host consumes IOptionsSnapshot<T> or IOptionsMonitor<T>.
+
+function showReloadWarning() {
+   const banner = document.getElementById('reload-warning-banner');
+   if (!banner) return;
+   banner.classList.remove('hidden');
+   banner.style.display = 'flex';
+}
+
+function dismissReloadWarning() {
+   const banner = document.getElementById('reload-warning-banner');
+   if (!banner) return;
+   banner.classList.add('hidden');
+   banner.style.display = 'none';
+}
 
 // ── API ───────────────────────────────────────────────────────────────────
 async function api(method, path, body) {
