@@ -229,6 +229,42 @@ builder.Services.AddConfigUI(options =>
 
 When the list is set, a request from an address that is not on it receives **404** — the same response as a disallowed environment, so the UI's existence is not leaked. If your app sits behind a reverse proxy, the first entry of `X-Forwarded-For` is used as the client address.
 
+### Log redaction
+
+The access token is sent in the `X-Config-Token` **header**, never in the query string, so it does not appear in standard request URLs or IIS logs. Query-string token support was removed in v1.3.
+
+If an older proxy or log pipeline still records full request URLs, redact the `token` parameter before the request reaches your app:
+
+```csharp
+app.Use(async (ctx, next) =>
+{
+    if (ctx.Request.Query.ContainsKey("token"))
+    {
+        // Drop any legacy query-string token before it is ever logged.
+        ctx.Request.QueryString = new QueryString(
+            ctx.Request.QueryString.Value!.Split('&')
+                .Where(p => !p.StartsWith("token=", StringComparison.OrdinalIgnoreCase))
+                .ToList().Any()
+                ? "?" + string.Join('&', ctx.Request.QueryString.Value!
+                    .Split('&')
+                    .Where(p => !p.StartsWith("token=", StringComparison.OrdinalIgnoreCase)))
+                : "");
+    }
+    await next();
+});
+```
+
+If your logging pipeline captures request headers, configure it to omit `X-Config-Token`:
+
+```json
+{
+  "Logging": {
+    "LogLevel": {
+      "Microsoft.AspNetCore.HttpLogging": "Warning"
+    }
+  }
+}
+```
 
 ### Write safety
 
@@ -338,6 +374,16 @@ Because the writer never re-emits the document, the result is that a file contai
 
 - **Schema Validation Engine** — JSON Schema draft-07 subset; violations block saves and appear inline in the tree view and Monaco editor
 - **Configuration Assertion Runner** — `IConfigurationTest` interface with in-UI test runner panel
+- **Concurrent write protection** — per-file lock with HTTP 409 + `Retry-After` on conflict
+- **Atomic writes** — content is written to a `.tmp` file and moved into place
+- **Path traversal hardening** — `Path.GetFullPath` canonicalisation with a config-directory guard
+- **IP allow-list** — `AllowedHosts` accepts plain addresses and CIDR blocks
+- **Production startup warning** — logged when `AllowedEnvironments` includes `"Production"`
+- **Backup retention policy** — `MaxBackupsPerFile` and `BackupRetentionDays`
+- **Audit log trimming** — `MaxAuditLogEntries`, plus a `?from=&to=` date-range filter
+- **`// schema-ignore`** — per-key suppression of schema violations
+- **Self-hosted Monaco** — `MonacoBaseUrl` for air-gapped environments
+- **In-UI reload warning** — banner reminding developers to use `IOptionsSnapshot`/`IOptionsMonitor`
 
 ## v1.2
 
