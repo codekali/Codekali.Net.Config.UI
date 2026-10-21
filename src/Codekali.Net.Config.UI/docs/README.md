@@ -308,6 +308,19 @@ For a fully offline deployment, mirror the Monaco distribution on your own netwo
 
 ---
 
+## How comment preservation works
+
+Config files carry developer intent in `//` and `/* */` comments. The Config UI preserves them exactly across every save.
+
+Neither `JsonConvert.SerializeObject` nor `JToken.WriteTo` emits `JTokenType.Comment` nodes — comments are silently dropped during serialisation even when loaded with `CommentHandling.Load`. The library therefore avoids DOM serialisation entirely and uses **positional string surgery** instead:
+
+1. **Parse with position metadata.** The raw file text is parsed with Newtonsoft using `CommentHandling.Load` and `LineInfoHandling.Load`, so every token knows its exact line and column in the original source.
+2. **Locate the target.** The value token for the key being changed is found by walking the colon-separated path through the parsed tree.
+3. **Splice, don't re-serialise.** Only the character span occupied by that value is replaced. Every other byte — comments, whitespace, indentation, key order — is left untouched.
+4. **Insert for new keys.** An added property is inserted as a new line before the closing brace of its parent object, matching the file's detected indentation unit (tabs or spaces).
+5. **Delete for removed keys.** The whole property line is removed — key, value, and trailing comma — without disturbing adjacent lines.
+
+Because the writer never re-emits the document, the result is that a file containing comments comes back byte-for-byte identical in the parts that were not edited.
 
 ---
 
