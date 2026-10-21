@@ -12,8 +12,21 @@ namespace Codekali.Net.Config.UI.Services;
 /// Supported keywords: type, required, properties, additionalProperties,
 /// minLength, maxLength, pattern, minimum, maximum, enum, minItems, maxItems.
 /// </summary>
+/// <remarks>
+/// <para>
+/// <b>Suppression</b> — a key whose line carries the comment
+/// <c>// schema-ignore</c> is exempt from validation. The marker is matched
+/// against the raw source text, so the comment must sit on the same line as
+/// the key (or immediately above it).
+/// </para>
+/// </remarks>
 internal sealed class SchemaValidationService : ISchemaValidationService
 {
+    /// <summary>
+    /// The comment marker that exempts a key from schema validation.
+    /// </summary>
+    private const string SuppressionMarker = "schema-ignore";
+
     private readonly ConfigUIOptions _options;
     private readonly ILogger<SchemaValidationService> _logger;
 
@@ -21,6 +34,9 @@ internal sealed class SchemaValidationService : ISchemaValidationService
     private string? _schemaJson;
     private JsonObject? _schemaRoot;
     private bool _loaded;
+
+    // Keys explicitly suppressed via the "// schema-ignore" comment.
+    private HashSet<string> _suppressedKeys = new(StringComparer.OrdinalIgnoreCase);
 
     public SchemaValidationService(ConfigUIOptions options, ILogger<SchemaValidationService> logger)
     {
@@ -50,9 +66,115 @@ internal sealed class SchemaValidationService : ISchemaValidationService
         if (doc is null)
             return [new SchemaViolation { KeyPath = "$", Message = "Document is not a valid JSON object.", Keyword = "type", Severity = "error" }];
 
+        // Collect the keys the developer marked with "// schema-ignore".
+        _suppressedKeys = CollectSuppressedKeys(rawJson);
+
         var violations = new List<SchemaViolation>();
         ValidateObject(doc, _schemaRoot, "$", violations);
         return violations;
+    }
+
+    /// <summary>
+    /// Scans the raw JSON text for <c>// schema-ignore</c> comments and returns the
+    /// set of key paths they suppress. A marker applies to the key declared on the
+    /// same line, or to the first key declared on the following line when the marker
+    /// sits on a line of its own.
+    /// </summary>
+    private static HashSet<string> CollectSuppressedKeys(string rawJson)
+    {
+        var suppressed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(rawJson)) return suppressed;
+
+        // Stack of key names for the objects/arrays currently open.
+        var stack = new Stack<string>();
+
+        // True when the previous line was a bare "// schema-ignore" marker, which
+        // therefore applies to the next key that is declared.
+        var markerOnPreviousLine = false;
+
+        foreach (var rawLine in rawJson.Split('\n'))
+        {
+            var line = rawLine.TrimEnd('\r');
+            var trimmed = line.Trim();
+
+            if (trimmed.Length == 0) continue;
+
+            var hasMarker = line.Contains(SuppressionMarker, StringComparison.OrdinalIgnoreCase);
+
+            // A quoted key at the start of the line: "Key": value
+            var keyMatch = Regex.Match(trimmed, "^\"(?<key>[^\"]+)\"\\s*:");
+
+            if (!keyMatch.Success)
+            {
+                // No key on this line. A marker here applies to the next key.
+                if (hasMarker)
+                    markerOnPreviousLine = true;
+
+                // Still track closing brackets so the path stack stays correct.
+                UpdateStackForClosures(line, stack);
+                continue;
+            }
+
+            var key = keyMatch.Groups["key"].Value;
+            var path = stack.Count > 0
+                ? string.Join(":", stack.Reverse()) + ":" + key
+                : key;
+
+            if (hasMarker || markerOnPreviousLine)
+                suppressed.Add(path);
+
+            markerOnPreviousLine = false;
+
+            // Decide whether this key opens a container, based on the brackets that
+            // appear after the key's colon on the same line.
+            var afterColon = trimmed[(keyMatch.Index + keyMatch.Length)..];
+            var opens = afterColon.Count(c => c == '{' || c == '[');
+            var closes = afterColon.Count(c => c == '}' || c == ']');
+
+            if (opens > closes)
+                stack.Push(key);
+            else if (opens < closes)
+            {
+                // This line also closes one or more ancestors.
+                for (var i = 0; i < closes - opens; i++)
+                    if (stack.Count > 0) stack.Pop();
+            }
+        }
+
+        return suppressed;
+    }
+
+    /// <summary>
+    /// Pops the path stack for any closing brackets that appear on <paramref name="line"/>
+    /// without a matching opening bracket on the same line.
+    /// </summary>
+    private static void UpdateStackForClosures(string line, Stack<string> stack)
+    {
+        var opens = line.Count(c => c == '{' || c == '[');
+        var closes = line.Count(c => c == '}' || c == ']');
+        for (var i = 0; i < closes - opens; i++)
+            if (stack.Count > 0) stack.Pop();
+    }
+
+    /// <summary>
+    /// Returns true when the given key path has been suppressed by a
+    /// <c>// schema-ignore</c> comment.
+    /// </summary>
+    private bool IsSuppressed(string path)
+    {
+        if (_suppressedKeys.Count == 0) return false;
+        if (_suppressedKeys.Contains(path)) return true;
+
+        // A marker on a parent object suppresses everything beneath it.
+        var index = path.LastIndexOf(':');
+        while (index > 0)
+        {
+            var parent = path[..index];
+            if (_suppressedKeys.Contains(parent)) return true;
+            index = parent.LastIndexOf(':');
+        }
+
+        return false;
     }
 
     // ── Schema loading ────────────────────────────────────────────────────
@@ -100,7 +222,7 @@ internal sealed class SchemaValidationService : ISchemaValidationService
 
     // ── Validation walker ─────────────────────────────────────────────────
 
-    private static void ValidateObject(
+    private void ValidateObject(
         JsonObject doc, JsonObject schema, string path, List<SchemaViolation> violations)
     {
         // ── required ──────────────────────────────────────────────────────
@@ -110,6 +232,8 @@ internal sealed class SchemaValidationService : ISchemaValidationService
             {
                 var key = item?.GetValue<string>();
                 if (key is null) continue;
+                var requiredPath = path == "$" ? key : $"{path}:{key}";
+                if (IsSuppressed(requiredPath)) continue;
                 if (!doc.ContainsKey(key))
                     violations.Add(new SchemaViolation
                     {
@@ -128,6 +252,9 @@ internal sealed class SchemaValidationService : ISchemaValidationService
             {
                 if (propSchema is not JsonObject propObj) continue;
                 var childPath = path == "$" ? key : $"{path}:{key}";
+
+                // A "// schema-ignore" marker exempts this key (and its subtree).
+                if (IsSuppressed(childPath)) continue;
 
                 if (!doc.TryGetPropertyValue(key, out var value) || value is null)
                     continue; // missing optional — required check above handles it
@@ -157,7 +284,7 @@ internal sealed class SchemaValidationService : ISchemaValidationService
         }
     }
 
-    private static void ValidateNode(
+    private void ValidateNode(
         JsonNode node, JsonObject schema, string path, List<SchemaViolation> violations)
     {
         // ── type ──────────────────────────────────────────────────────────
@@ -248,7 +375,7 @@ internal sealed class SchemaValidationService : ISchemaValidationService
         }
     }
 
-    private static void ValidateArray(
+    private void ValidateArray(
         JsonArray arr, JsonObject schema, string path, List<SchemaViolation> violations)
     {
         if (schema["minItems"] is JsonValue minVal && minVal.TryGetValue<int>(out var min) && arr.Count < min)

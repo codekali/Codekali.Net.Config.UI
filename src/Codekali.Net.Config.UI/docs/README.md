@@ -138,6 +138,22 @@ builder.Services.AddConfigUI(options =>
 
 Supported keywords: `type`, `required`, `properties`, `additionalProperties`, `minLength`, `maxLength`, `pattern`, `minimum`, `maximum`, `enum`, `minItems`, `maxItems`.
 
+### Suppressing a violation
+
+If a value is intentionally outside the schema, mark it with a `// schema-ignore` comment. The key — and everything beneath it — is then exempt from validation:
+
+```jsonc
+{
+  // schema-ignore — this value is set by the deployment pipeline
+  "ReleaseChannel": "canary",
+
+  "ConnectionStrings": {
+    "Default": "Server=localhost;Database=App"
+  }
+}
+```
+
+The marker may sit on the same line as the key or on the line immediately above it.
 
 ---
 
