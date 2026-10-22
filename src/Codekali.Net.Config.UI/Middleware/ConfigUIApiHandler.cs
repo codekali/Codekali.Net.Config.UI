@@ -10,9 +10,14 @@ using System.Text.Json.Nodes;
 namespace Codekali.Net.Config.UI.Middleware
 {
     /// <summary>
-    /// Handles all /config-ui/api/* requests. Routing is driven by a static
-    /// route table built once at construction — no chain of if-statements.
-    /// Each route is a (method, pattern) pair mapped to a focused handler method.
+    /// Handles all /config-ui/api/* requests. Routing is a hybrid of two
+    /// mechanisms: file-scoped sub-routes under <c>api/files/{file}/...</c> are
+    /// dispatched through a static route table built once at construction,
+    /// where each entry is a (method, action) pair mapped to a focused handler
+    /// method; the top-level sub-paths (<c>files</c>, <c>swap</c>, <c>diff</c>,
+    /// <c>conflicts</c>, <c>validate</c>, <c>assertions/run</c>, <c>schema</c>,
+    /// <c>hot-reload-status</c>) are dispatched by direct branches in
+    /// <see cref="HandleApiAsync"/>.
     /// </summary>
     internal sealed class ConfigUIApiHandler
     {
@@ -113,15 +118,6 @@ namespace Codekali.Net.Config.UI.Middleware
                     }
                 }
             }
-
-            if (apiPath.Equals("validate", StringComparison.OrdinalIgnoreCase) && method == "GET")
-            { await HandleValidateAsync(ctx).ConfigureAwait(false); return; }
-
-            if (apiPath.Equals("assertions/run", StringComparison.OrdinalIgnoreCase) && method == "GET")
-            { await HandleAssertionsRunAsync(ctx).ConfigureAwait(false); return; }
-
-            if (apiPath.Equals("schema", StringComparison.OrdinalIgnoreCase) && method == "GET")
-            { await HandleGetSchemaAsync(ctx).ConfigureAwait(false); return; }
 
             ctx.Response.StatusCode = 404;
             await ConfigUIMiddlewareHelpers.WriteJsonAsync(ctx,
