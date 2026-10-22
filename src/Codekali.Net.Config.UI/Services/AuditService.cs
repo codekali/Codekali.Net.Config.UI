@@ -16,6 +16,14 @@ internal sealed class AuditService(
     ILogger<AuditService> logger) : IAuditService
 {
     private static readonly JsonSerializerOptions _opts = new() { WriteIndented = true };
+
+    /// <summary>
+    /// Compact options for the JSON Lines archive. The active log is indented
+    /// for readability, but an archive entry must occupy exactly one line so
+    /// the file can be streamed or piped into a log shipper line by line.
+    /// </summary>
+    private static readonly JsonSerializerOptions _archiveOpts = new() { WriteIndented = false };
+
     // One semaphore per audit file path to prevent concurrent write corruption.
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim>
         _locks = new();
@@ -117,29 +125,50 @@ internal sealed class AuditService(
         {
             var today = DateTime.UtcNow.ToString("yyyy-MM-dd");
 
-            if (_logDates.TryGetValue(auditPath, out var currentDate) && currentDate == today)
+            // The date the active log belongs to is derived from its own
+            // entries, not just from this process's memory. The in-memory map
+            // starts empty on every process start, so relying on it alone meant
+            // a log left over from a previous day was adopted into the new
+            // day's log instead of being archived.
+            var previousDate = ResolveLogDate(previousEntries);
+
+            if (previousDate is not null && previousDate == today)
                 return false;   // same day — nothing to rotate
 
-            var previousDate = currentDate;
             _logDates[auditPath] = today;
 
-            // First write of the session for this file — there is no previous
-            // archive to create, and the existing log (if any) predates us.
-            if (previousDate is null) return false;
-
             // Nothing accumulated under the previous day — nothing to archive.
-            if (previousEntries.Count == 0) return false;
+            if (previousDate is null || previousEntries.Count == 0) return false;
 
             var archivePath = auditPath.Replace(
                 ".audit.json", $".audit.{previousDate}.jsonl", StringComparison.OrdinalIgnoreCase);
 
-            if (File.Exists(archivePath)) return false;   // already archived for that day
+            // The archive for that day may already exist — for example when the
+            // process restarted and the active log was never cleared. Append to
+            // it rather than skipping, so the day's entries are all preserved.
+            var lines = previousEntries
+                .Select(e => JsonSerializer.Serialize(e, _archiveOpts))
+                .ToList();
 
-            var lines = string.Join(
-                Environment.NewLine,
-                previousEntries.Select(e => JsonSerializer.Serialize(e, _opts)));
+            if (File.Exists(archivePath))
+            {
+                var existing = File.ReadAllLines(archivePath)
+                    .Where(l => !string.IsNullOrWhiteSpace(l))
+                    .ToList();
 
-            File.WriteAllText(archivePath, lines);
+                // Only append entries that are not already archived, so a
+                // repeated rotation does not duplicate them.
+                var toAppend = lines.Where(l => !existing.Contains(l)).ToList();
+                if (toAppend.Count == 0) return true;
+
+                File.AppendAllText(archivePath,
+                    Environment.NewLine + string.Join(Environment.NewLine, toAppend));
+            }
+            else
+            {
+                File.WriteAllText(archivePath, string.Join(Environment.NewLine, lines));
+            }
+
             logger.LogInformation("Rotated audit log for {Path} to {ArchivePath}",
                 auditPath, archivePath);
             return true;
@@ -150,6 +179,21 @@ internal sealed class AuditService(
             logger.LogWarning(ex, "Failed to rotate audit log {AuditPath}", auditPath);
             return false;
         }
+    }
+
+    /// <summary>
+    /// Determines the calendar day the active log belongs to, based on the
+    /// timestamps of the entries it contains. Returns <c>null</c> when the log
+    /// is empty.
+    /// </summary>
+    private static string? ResolveLogDate(List<AuditEntry> entries)
+    {
+        if (entries.Count == 0) return null;
+
+        // The log belongs to the day of its most recent entry. Entries are
+        // stored newest-first, but the maximum is used so the result does not
+        // depend on the ordering.
+        return entries.Max(e => e.Timestamp.UtcDateTime).ToString("yyyy-MM-dd");
     }
 
     public async Task<OperationResult<IReadOnlyList<AuditEntry>>> GetEntriesAsync(

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Codekali.Net.Config.UI.Interfaces;
 using Codekali.Net.Config.UI.Models;
 using Codekali.Net.Config.UI.Services;
@@ -173,5 +174,166 @@ public class RetentionAndAuditTests : IDisposable
 
         var backups = await backup.ListBackupsAsync(fileName);
         backups.Value.Should().HaveCount(3);
+    }
+
+    // ── R-11: audit log rotation ──────────────────────────────────────────
+
+    [Fact]
+    public async Task RecordAsync_WhenTheLogIsFromAPreviousDay_ArchivesIt()
+    {
+        var opts = new ConfigUIOptions
+        {
+            ConfigDirectory = _configDirectory,
+            EnableAuditLogging = true
+        };
+        var (repo, _) = BuildRepo(opts);
+
+        // Seed an active log whose entries are stamped yesterday, as a process
+        // that ran yesterday and exited would have left behind.
+        var yesterday = DateTimeOffset.UtcNow.AddDays(-1);
+        var logPath = Path.Combine(_configDirectory, "appsettings.json.audit.json");
+        await File.WriteAllTextAsync(logPath, JsonSerializer.Serialize(new[]
+        {
+            new AuditEntry
+            {
+                Timestamp = yesterday,
+                Operation = AuditOperation.Update,
+                KeyPath = "YesterdayKey",
+                OldValue = "a",
+                NewValue = "b",
+                Environment = "Base"
+            }
+        }));
+
+        var audit = new AuditService(repo, opts, NullLogger<AuditService>.Instance);
+        await audit.RecordAsync("appsettings.json", AuditOperation.Update, "TodayKey", "c", "d");
+
+        // Yesterday's entry must have been archived, not adopted into today's log.
+        var archivePath = Path.Combine(
+            _configDirectory, $"appsettings.json.audit.{yesterday:yyyy-MM-dd}.jsonl");
+        File.Exists(archivePath).Should().BeTrue();
+
+        var archived = File.ReadAllText(archivePath);
+        archived.Should().Contain("YesterdayKey");
+
+        var entries = await audit.GetEntriesAsync("appsettings.json");
+        entries.Value.Should().NotContain(e => e.KeyPath == "YesterdayKey");
+        entries.Value.Should().Contain(e => e.KeyPath == "TodayKey");
+    }
+
+    [Fact]
+    public async Task RecordAsync_WhenTheLogIsFromToday_DoesNotArchive()
+    {
+        var opts = new ConfigUIOptions
+        {
+            ConfigDirectory = _configDirectory,
+            EnableAuditLogging = true
+        };
+        var (repo, _) = BuildRepo(opts);
+        var audit = new AuditService(repo, opts, NullLogger<AuditService>.Instance);
+
+        await audit.RecordAsync("appsettings.json", AuditOperation.Update, "Key1", "a", "b");
+        await audit.RecordAsync("appsettings.json", AuditOperation.Update, "Key2", "c", "d");
+
+        Directory.GetFiles(_configDirectory, "*.audit.*.jsonl").Should().BeEmpty();
+
+        var entries = await audit.GetEntriesAsync("appsettings.json");
+        entries.Value.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task Rotation_WritesOneJsonObjectPerLine()
+    {
+        var opts = new ConfigUIOptions
+        {
+            ConfigDirectory = _configDirectory,
+            EnableAuditLogging = true
+        };
+        var (repo, _) = BuildRepo(opts);
+
+        var yesterday = DateTimeOffset.UtcNow.AddDays(-1);
+        var logPath = Path.Combine(_configDirectory, "appsettings.json.audit.json");
+        await File.WriteAllTextAsync(logPath, JsonSerializer.Serialize(new[]
+        {
+            new AuditEntry
+            {
+                Timestamp = yesterday,
+                Operation = AuditOperation.Update,
+                KeyPath = "K1",
+                OldValue = "a",
+                NewValue = "b",
+                Environment = "Base"
+            },
+            new AuditEntry
+            {
+                Timestamp = yesterday,
+                Operation = AuditOperation.Delete,
+                KeyPath = "K2",
+                OldValue = "c",
+                NewValue = null,
+                Environment = "Base"
+            }
+        }));
+
+        var audit = new AuditService(repo, opts, NullLogger<AuditService>.Instance);
+        await audit.RecordAsync("appsettings.json", AuditOperation.Update, "Today", "e", "f");
+
+        var archivePath = Path.Combine(
+            _configDirectory, $"appsettings.json.audit.{yesterday:yyyy-MM-dd}.jsonl");
+        File.Exists(archivePath).Should().BeTrue();
+
+        // The archive is documented as JSON Lines -- one entry per line, so it
+        // can be streamed or piped into a log shipper without loading the
+        // whole file. Each line must therefore be a complete JSON object.
+        var lines = File.ReadAllLines(archivePath).Where(l => !string.IsNullOrWhiteSpace(l)).ToList();
+        lines.Should().HaveCount(2);
+        foreach (var line in lines)
+        {
+            line.Should().StartWith("{").And.EndWith("}");
+            // Parses as a single self-contained JSON object.
+            var action = () => JsonDocument.Parse(line);
+            action.Should().NotThrow();
+        }
+    }
+
+    [Fact]
+    public async Task RecordAsync_WhenAnArchiveForThatDayAlreadyExists_AppendsWithoutDuplicating()
+    {
+        var opts = new ConfigUIOptions
+        {
+            ConfigDirectory = _configDirectory,
+            EnableAuditLogging = true
+        };
+        var (repo, _) = BuildRepo(opts);
+
+        var yesterday = DateTimeOffset.UtcNow.AddDays(-1);
+        var archivePath = Path.Combine(
+            _configDirectory, $"appsettings.json.audit.{yesterday:yyyy-MM-dd}.jsonl");
+
+        // An archive for yesterday already exists.
+        await File.WriteAllTextAsync(archivePath, string.Empty);
+
+        var logPath = Path.Combine(_configDirectory, "appsettings.json.audit.json");
+        await File.WriteAllTextAsync(logPath, JsonSerializer.Serialize(new[]
+        {
+            new AuditEntry
+            {
+                Timestamp = yesterday,
+                Operation = AuditOperation.Update,
+                KeyPath = "K1",
+                OldValue = "a",
+                NewValue = "b",
+                Environment = "Base"
+            }
+        }));
+
+        var audit = new AuditService(repo, opts, NullLogger<AuditService>.Instance);
+        await audit.RecordAsync("appsettings.json", AuditOperation.Update, "Today", "e", "f");
+
+        // The day's entries must be preserved in the archive rather than
+        // skipped, and a repeated rotation must not duplicate them.
+        var lines = File.ReadAllLines(archivePath).Where(l => !string.IsNullOrWhiteSpace(l)).ToList();
+        lines.Should().HaveCount(1);
+        lines[0].Should().Contain("K1");
     }
 }
