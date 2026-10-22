@@ -21,7 +21,8 @@
 			- BREAKING: the netstandard2.1 target has been removed. The package now targets net8.0 only. Hosts that are not on .NET 8 are no longer supported. The AuthorizationPolicy option is now enforced on every target.
 			- Query-string token support is gone for good: the access token is only ever sent in the X-Config-Token header, and the README no longer documents query-string redaction.
 			- Audit operation names are now written as strings on disk instead of numbers, so reordering the AuditOperation enum can no longer reinterpret historical audit records.
-			- The audit log now rotates on the first write of a session, and no longer skips a rotation when an archive for that date already exists.
+			- The audit log now rotates on the first write of a session, and no longer skips a rotation when an archive for that date already exists. Archives are now genuinely JSON Lines -- one entry per line -- so they can be streamed into a log shipper.
+			- Audit entries now record the operation by name (for example "Update") instead of by number, matching what the API returns. Existing audit logs that stored the number are still read correctly.
 
 			v1.3 — Validation &amp; Testing:
 			- Schema Validation Engine: validate appsettings files against a JSON Schema (draft-07 subset) before every save; violations are surfaced inline in the tree view and as a banner above the editor. Schema is also passed to Monaco Editor for live autocomplete and hover documentation.

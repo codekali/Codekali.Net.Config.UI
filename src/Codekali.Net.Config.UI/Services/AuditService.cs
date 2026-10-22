@@ -15,14 +15,33 @@ internal sealed class AuditService(
     ConfigUIOptions options,
     ILogger<AuditService> logger) : IAuditService
 {
-    private static readonly JsonSerializerOptions _opts = new() { WriteIndented = true };
+    /// <summary>
+    /// Options for the active <c>.audit.json</c> log.
+    /// <para>
+    /// The enum converter matters here: without it <see cref="AuditOperation"/>
+    /// is written as a number, and the numeric value of an enum member would
+    /// be baked into the file. Reordering or inserting a member would then
+    /// silently reinterpret historical records. The API layer already
+    /// serialised the enum as a string, so this also removes the mismatch
+    /// between what is on disk and what the API returns.
+    /// </para>
+    /// </summary>
+    private static readonly JsonSerializerOptions _opts = new()
+    {
+        WriteIndented = true,
+        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
+    };
 
     /// <summary>
     /// Compact options for the JSON Lines archive. The active log is indented
     /// for readability, but an archive entry must occupy exactly one line so
     /// the file can be streamed or piped into a log shipper line by line.
     /// </summary>
-    private static readonly JsonSerializerOptions _archiveOpts = new() { WriteIndented = false };
+    private static readonly JsonSerializerOptions _archiveOpts = new()
+    {
+        WriteIndented = false,
+        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
+    };
 
     // One semaphore per audit file path to prevent concurrent write corruption.
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim>

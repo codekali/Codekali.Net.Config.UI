@@ -297,6 +297,67 @@ public class RetentionAndAuditTests : IDisposable
     }
 
     [Fact]
+    public async Task RecordAsync_WritesTheOperationAsAStringNotANumber()
+    {
+        var opts = new ConfigUIOptions
+        {
+            ConfigDirectory = _configDirectory,
+            EnableAuditLogging = true
+        };
+        var (repo, _) = BuildRepo(opts);
+        var audit = new AuditService(repo, opts, NullLogger<AuditService>.Instance);
+
+        await audit.RecordAsync("appsettings.json", AuditOperation.Update, "Key1", "a", "b");
+
+        var raw = await File.ReadAllTextAsync(
+            Path.Combine(_configDirectory, "appsettings.json.audit.json"));
+
+        // The operation must be a name, not a number: a numeric value binds the
+        // enum member order to the file, so reordering the enum would silently
+        // reinterpret historical records.
+        raw.Should().Contain("\"Operation\": \"Update\"");
+        raw.Should().NotContain("\"Operation\": 1");
+    }
+
+    [Fact]
+    public async Task RecordAsync_CanStillReadAnExistingLogThatStoredTheOperationAsANumber()
+    {
+        var opts = new ConfigUIOptions
+        {
+            ConfigDirectory = _configDirectory,
+            EnableAuditLogging = true
+        };
+        var (repo, _) = BuildRepo(opts);
+
+        // A log written before the format change, with the operation as a
+        // number. Dated today so it is not rotated away as a previous day's log.
+        var logPath = Path.Combine(_configDirectory, "appsettings.json.audit.json");
+        var legacyJson = JsonSerializer.Serialize(new[]
+        {
+            new AuditEntry
+            {
+                Timestamp = DateTimeOffset.UtcNow,
+                Operation = AuditOperation.Update,
+                KeyPath = "LegacyKey",
+                OldValue = "a",
+                NewValue = "b",
+                Environment = "Base"
+            }
+        }).Replace("\"Operation\": \"Update\"", "\"Operation\": 1");
+
+        await File.WriteAllTextAsync(logPath, legacyJson);
+
+        var audit = new AuditService(repo, opts, NullLogger<AuditService>.Instance);
+        await audit.RecordAsync("appsettings.json", AuditOperation.Update, "NewKey", "c", "d");
+
+        // The legacy entry must survive the rewrite -- existing audit logs
+        // have to keep working across the format change.
+        var entries = await audit.GetEntriesAsync("appsettings.json");
+        entries.Value.Should().Contain(e => e.KeyPath == "LegacyKey" && e.Operation == AuditOperation.Update);
+        entries.Value.Should().Contain(e => e.KeyPath == "NewKey");
+    }
+
+    [Fact]
     public async Task RecordAsync_WhenAnArchiveForThatDayAlreadyExists_AppendsWithoutDuplicating()
     {
         var opts = new ConfigUIOptions
