@@ -3,6 +3,8 @@ using Codekali.Net.Config.UI.Middleware;
 using Codekali.Net.Config.UI.Models;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Xunit;
 
@@ -22,7 +24,8 @@ public class ApiRoutingTests
         out Mock<IAppSettingsService> appSettings,
         out Mock<IEnvironmentSwapService> envSwap,
         out Mock<IAuditService> audit,
-        out Mock<IBackupService> backup)
+        out Mock<IBackupService> backup,
+        ILogger<ConfigUIApiHandler>? logger = null)
     {
         appSettings = new Mock<IAppSettingsService>();
         envSwap = new Mock<IEnvironmentSwapService>();
@@ -33,7 +36,8 @@ public class ApiRoutingTests
 
         return new ConfigUIApiHandler(
             appSettings.Object, envSwap.Object, audit.Object, backup.Object,
-            schema.Object, assertions.Object);
+            schema.Object, assertions.Object,
+            logger ?? NullLogger<ConfigUIApiHandler>.Instance);
     }
 
     private static HttpContext BuildContext(string method, string pathAndQuery)
@@ -111,5 +115,65 @@ public class ApiRoutingTests
         appSettings.Verify(
             s => s.GetEntriesAsync("appsettings.json", It.IsAny<CancellationToken>()),
             Times.Once);
+    }
+
+    // ── malformed request body ────────────────────────────────────────────
+
+    [Fact]
+    public async Task Post_Entry_WithAMalformedBody_ReturnsBadRequestAndLogsTheParseFailure()
+    {
+        var logger = new RecordingLogger();
+        var handler = BuildHandler(out var appSettings, out _, out _, out _, logger);
+
+        var ctx = BuildContext("POST", "files/appsettings.json/entries");
+        ctx.Request.Body = new MemoryStream(
+            System.Text.Encoding.UTF8.GetBytes("{ this is not json "));
+
+        await handler.HandleApiAsync(ctx, "files/appsettings.json/entries", "POST");
+
+        // The caller is told the body was invalid...
+        ctx.Response.StatusCode.Should().Be(400);
+
+        // ...and nothing was written.
+        appSettings.Verify(
+            s => s.AddEntryAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<CancellationToken>()),
+            Times.Never);
+
+        // The parse failure is logged, so a client-side bug is visible instead
+        // of looking like an empty body.
+        logger.Entries.Should().NotBeEmpty();
+        logger.Entries.Should().Contain(e => e.Contains("Could not parse the request body"));
+    }
+
+    [Fact]
+    public async Task Post_Entry_WithAnEmptyBody_ReturnsBadRequest()
+    {
+        var handler = BuildHandler(out var appSettings, out _, out _, out _);
+
+        var ctx = BuildContext("POST", "files/appsettings.json/entries");
+        ctx.Request.Body = new MemoryStream();
+
+        await handler.HandleApiAsync(ctx, "files/appsettings.json/entries", "POST");
+
+        ctx.Response.StatusCode.Should().Be(400);
+        appSettings.Verify(
+            s => s.AddEntryAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    /// <summary>Captures log output so a test can assert on what was logged.</summary>
+    private sealed class RecordingLogger : ILogger<ConfigUIApiHandler>
+    {
+        public List<string> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state,
+            Exception? exception, Func<TState, Exception?, string> formatter)
+            => Entries.Add(formatter(state, exception));
     }
 }

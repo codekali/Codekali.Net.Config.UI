@@ -3,6 +3,7 @@ using Codekali.Net.Config.UI.Models;
 using Codekali.Net.Config.UI.Models.Constants;
 using Codekali.Net.Config.UI.Services;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -37,13 +38,16 @@ namespace Codekali.Net.Config.UI.Middleware
         private readonly IReadOnlyDictionary<(string Method, string Action),
             Func<HttpContext, string, Task>> _fileRoutes;
 
+        private readonly ILogger<ConfigUIApiHandler> _logger;
+
         public ConfigUIApiHandler(
             IAppSettingsService appSettingsService,
             IEnvironmentSwapService environmentSwapService,
             IAuditService auditService,
             IBackupService backupService,
             ISchemaValidationService schemaValidationService,
-            IAssertionRunnerService assertionRunnerService)
+            IAssertionRunnerService assertionRunnerService,
+            ILogger<ConfigUIApiHandler> logger)
         {
             _appSettings = appSettingsService;
             _envSwap = environmentSwapService;
@@ -51,6 +55,7 @@ namespace Codekali.Net.Config.UI.Middleware
             _backup = backupService;
             _schemaValidation = schemaValidationService;
             _assertionRunner = assertionRunnerService;
+            _logger = logger;
 
             _fileRoutes = new Dictionary<(string, string), Func<HttpContext, string, Task>>()
             {
@@ -344,9 +349,18 @@ namespace Codekali.Net.Config.UI.Middleware
 
         private async Task PostBackupAsync(HttpContext ctx, string fileName)
         {
-            // Try to read optional body with { name }
+            // Try to read the optional body with { name }. The body is optional,
+            // so an unreadable one simply means "use the default name" — but it
+            // is still logged, because a client sending a malformed body is a
+            // bug worth surfacing rather than silently ignoring.
             BackupPayload? body = null;
-            try { body = await ReadBodyAsync<BackupPayload>(ctx).ConfigureAwait(false); } catch { }
+            try { body = await ReadBodyAsync<BackupPayload>(ctx).ConfigureAwait(false); }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex,
+                    "Could not read the optional backup body for {FileName}; using the default backup name.",
+                    fileName);
+            }
 
             OperationResult<string> result;
             if (!string.IsNullOrWhiteSpace(body?.Name))
@@ -466,14 +480,41 @@ namespace Codekali.Net.Config.UI.Middleware
                 new { success = false, error = message }).ConfigureAwait(false);
         }
 
-        private static async Task<T?> ReadBodyAsync<T>(HttpContext ctx)
+        /// <summary>
+        /// Deserialises the request body, or returns <c>null</c> when the body is
+        /// absent or cannot be parsed.
+        /// </summary>
+        /// <remarks>
+        /// A parse failure is logged rather than swallowed silently. The
+        /// malformed body is still reported to the caller as a bad request —
+        /// the log is what makes a client-side bug visible instead of it
+        /// looking like an empty body.
+        /// </remarks>
+        private async Task<T?> ReadBodyAsync<T>(HttpContext ctx)
         {
             try
             {
                 return await JsonSerializer.DeserializeAsync<T>(
                     ctx.Request.Body, _readOpts, ctx.RequestAborted).ConfigureAwait(false);
             }
-            catch { return default; }
+            catch (JsonException ex)
+            {
+                _logger.LogWarning(ex,
+                    "Could not parse the request body as {PayloadType} for {Method} {Path}.",
+                    typeof(T).Name, ctx.Request.Method, ctx.Request.Path.Value);
+                return default;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex,
+                    "Unexpected error reading the request body as {PayloadType} for {Method} {Path}.",
+                    typeof(T).Name, ctx.Request.Method, ctx.Request.Path.Value);
+                return default;
+            }
         }
 
         private sealed class EntryPayload
