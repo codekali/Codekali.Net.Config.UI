@@ -120,13 +120,24 @@ internal sealed class EnvironmentSwapService(
         }
 
         // ── Persist ────────────────────────────────────────────────────────
-        var targetPath = repository.ResolvePath(request.TargetFile);
-        await repository.WriteAllTextAsync(targetPath, targetRaw, ct).ConfigureAwait(false);
-
-        if (request.Operation == SwapOperation.Move)
+        // Another writer may hold the per-file lock. Surface that as a
+        // conflict (409 + Retry-After) rather than an unhandled 500, matching
+        // the mapping AppSettingsService applies on its own write paths.
+        try
         {
-            var sourcePath = repository.ResolvePath(request.SourceFile);
-            await repository.WriteAllTextAsync(sourcePath, sourceRaw, ct).ConfigureAwait(false);
+            var targetPath = repository.ResolvePath(request.TargetFile);
+            await repository.WriteAllTextAsync(targetPath, targetRaw, ct).ConfigureAwait(false);
+
+            if (request.Operation == SwapOperation.Move)
+            {
+                var sourcePath = repository.ResolvePath(request.SourceFile);
+                await repository.WriteAllTextAsync(sourcePath, sourceRaw, ct).ConfigureAwait(false);
+            }
+        }
+        catch (TimeoutException ex)
+        {
+            logger.LogWarning(ex, "Write conflict during swap for {FileName}", request.TargetFile);
+            return OperationResult.Conflict(ex.Message);
         }
 
         logger.LogInformation(

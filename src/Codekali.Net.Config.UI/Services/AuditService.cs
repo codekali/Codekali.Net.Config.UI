@@ -80,8 +80,24 @@ internal sealed class AuditService(
                     removed, fileName, max);
             }
 
-            await repository.WriteAllTextAsync(auditPath,
-                JsonSerializer.Serialize(entries, _opts), ct).ConfigureAwait(false);
+            try
+            {
+                await repository.WriteAllTextAsync(auditPath,
+                    JsonSerializer.Serialize(entries, _opts), ct).ConfigureAwait(false);
+            }
+            catch (TimeoutException ex)
+            {
+                // The audit log has its own per-file lock. The configuration
+                // write this entry describes has already been committed by the
+                // time we get here, so a lock conflict on the audit file must
+                // not fail the operation or report it as a write conflict --
+                // that would be a misleading 409 for a change that succeeded.
+                // Losing one audit entry is preferable to failing a completed
+                // write, so log it and carry on.
+                logger.LogWarning(ex,
+                    "Could not write audit entry for {FileName} — the audit log is locked by another writer. The change itself was saved.",
+                    fileName);
+            }
         }
         finally { sem.Release(); }
     }
