@@ -110,13 +110,8 @@ internal sealed class ConfigFileRepository(ConfigUIOptions options, ILogger<Conf
             await File.WriteAllTextAsync(tempPath, content, ct).ConfigureAwait(false);
 
             // Move the temporary file over the target. The overwrite overload of
-            // File.Move is atomic on both Windows and POSIX, but it is not available
-            // on netstandard2.1 — so fall back to delete + move there.
-#if NETSTANDARD2_1
-            if (File.Exists(fullPath))
-                File.Delete(fullPath);
-            File.Move(tempPath, fullPath);
-#else
+            // File.Move is atomic on both Windows and POSIX. The fallback covers
+            // filesystems that do not support the overload.
             try
             {
                 File.Move(tempPath, fullPath, overwrite: true);
@@ -127,7 +122,6 @@ internal sealed class ConfigFileRepository(ConfigUIOptions options, ILogger<Conf
                     File.Delete(fullPath);
                 File.Move(tempPath, fullPath);
             }
-#endif
         }
         catch
         {

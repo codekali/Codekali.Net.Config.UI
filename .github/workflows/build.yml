@@ -35,7 +35,7 @@ jobs:
       - name: Restore dependencies
         run: dotnet restore
 
-      - name: Build library (all target frameworks)
+      - name: Build library
         run: dotnet build src/Codekali.Net.Config.UI/Codekali.Net.Config.UI.csproj --configuration Release --no-restore
 
       - name: Run unit tests

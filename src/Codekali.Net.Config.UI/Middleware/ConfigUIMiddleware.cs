@@ -1,7 +1,5 @@
 using Codekali.Net.Config.UI.Models;
-#if NET8_0_OR_GREATER
 using Microsoft.AspNetCore.Authorization;
-#endif
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -103,7 +101,6 @@ internal sealed class ConfigUIMiddleware(
         // ── Authorization policy guard ─────────────────────────────────────────
         if (!string.IsNullOrWhiteSpace(options.AuthorizationPolicy))
         {
-        #if NET8_0_OR_GREATER
             var authService = context.RequestServices.GetService<IAuthorizationService>();
             if (authService is null)
             {
@@ -127,7 +124,6 @@ internal sealed class ConfigUIMiddleware(
                     context.RequestAborted).ConfigureAwait(false);
                 return;
             }
-        #endif
         }
 
         // ── Route ──────────────────────────────────────────────────────────
