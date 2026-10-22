@@ -26,7 +26,7 @@ public static class ServiceCollectionExtensions
     /// // 2. Explicit token:
     /// builder.Services.AddConfigUI(o => o.AccessToken = "my-secret");
     ///
-    /// // 3. Auto-generate token on first run, persist to launchSettings.json:
+    /// // 3. Auto-generate token on first run, persist to the CONFIGUI_ACCESS_TOKEN env var:
     /// builder.Services.AddConfigUI(o => o.EnableAutoToken = true);
     /// </code>
     /// </remarks>

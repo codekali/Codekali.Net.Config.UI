@@ -24,30 +24,31 @@ public sealed class ConfigUIOptions
     /// Optional access token that callers must supply via the
     /// <c>X-Config-Token</c> request header.
     /// When left empty (the default) the UI is accessible to anyone who can reach
-    /// the endpoint — rely on the <see cref="AllowedEnvironments"/> guard and
+    /// the endpoint â€” rely on the <see cref="AllowedEnvironments"/> guard and
     /// network-level controls in that case.
     /// </summary>
     /// <remarks>
     /// <para>
     /// To enable automatic secure-token generation on first startup, set
     /// <see cref="EnableAutoToken"/> to <c>true</c>. The generated token is written
-    /// to <c>Properties/launchSettings.json</c> and loaded from the
-    /// <c>CONFIGUI_ACCESS_TOKEN</c> environment variable on subsequent runs.
+    /// to the <c>CONFIGUI_ACCESS_TOKEN</c> user-level environment variable and
+    /// loaded from it on subsequent runs.
     /// </para>
     /// </remarks>
     public string? AccessToken { get; set; }
 
     /// <summary>
     /// When <c>true</c>, automatically generates a cryptographically random access
-    /// token on the first startup and persists it in <c>Properties/launchSettings.json</c>
-    /// under the <c>CONFIGUI_ACCESS_TOKEN</c> environment variable key.
+    /// token on the first startup and persists it in the <c>CONFIGUI_ACCESS_TOKEN</c>
+    /// user-level environment variable.
     /// Defaults to <c>false</c>.
     /// </summary>
     /// <remarks>
     /// <para>
     /// On subsequent runs the token is read from the <c>CONFIGUI_ACCESS_TOKEN</c>
-    /// environment variable, which <c>launchSettings.json</c> injects automatically
-    /// in local development.
+    /// user-level environment variable. If that variable cannot be written
+    /// (containers, some CI environments), the token is active for the current
+    /// run only and a warning is logged.
     /// </para>
     /// <para>
     /// Usage:
@@ -65,7 +66,7 @@ public sealed class ConfigUIOptions
     /// Optional ASP.NET Core authorization policy name to enforce on the Config UI.
     /// When set, <c>IAuthorizationService.AuthorizeAsync</c> is called with this policy
     /// before serving any response.
-    /// Works with any identity provider — ASP.NET Core Identity, Azure AD, Auth0,
+    /// Works with any identity provider â€” ASP.NET Core Identity, Azure AD, Auth0,
     /// cookie schemes, or custom policies.
     /// The existing <see cref="AccessToken"/> mechanism is fully preserved;
     /// both can be used simultaneously.
@@ -236,7 +237,7 @@ public sealed class ConfigUIOptions
     /// <summary>
     /// Types implementing <see cref="IConfigurationTest"/> to register for the
     /// Config UI Test Runner panel. The library registers and instantiates these
-    /// types automatically — no manual DI registration is required.
+    /// types automatically â€” no manual DI registration is required.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -252,7 +253,7 @@ public sealed class ConfigUIOptions
     /// <para>
     /// Each type is registered as a singleton via <c>IConfigurationTest</c> and
     /// resolved by <see cref="IAssertionRunnerService"/> at test-run time. Tests
-    /// are run on demand from the Test Runner panel — never automatically at startup.
+    /// are run on demand from the Test Runner panel â€” never automatically at startup.
     /// </para>
     /// <para>
     /// <b>Constraints:</b>
@@ -260,11 +261,11 @@ public sealed class ConfigUIOptions
     ///   <item>Types must implement <see cref="IConfigurationTest"/> or an
     ///   <see cref="InvalidOperationException"/> is thrown at startup.</item>
     ///   <item>Test classes must have a public parameterless constructor.
-    ///   Constructor injection is not supported — use the <see cref="Microsoft.Extensions.Configuration.IConfiguration"/>
+    ///   Constructor injection is not supported â€” use the <see cref="Microsoft.Extensions.Configuration.IConfiguration"/>
     ///   passed into <see cref="IConfigurationTest.RunAsync"/> instead.</item>
     ///   <item>Tests run sequentially in the order they are declared in this list.</item>
     ///   <item>Any unhandled exception thrown by a test is caught and surfaced as a
-    ///   failed result — it will not crash the middleware.</item>
+    ///   failed result â€” it will not crash the middleware.</item>
     /// </list>
     /// </para>
     /// </remarks>
