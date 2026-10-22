@@ -239,6 +239,59 @@ public sealed class BackupAndAuditTests(ConfigUITestFixture fixture)
     }
 
     [Fact]
+    public async Task AuditTab_OperationBadges_UseTheExpectedColours()
+    {
+        var page = await fixture.NewPageAsync();
+        var ui = new ConfigUIPage(page);
+
+        await ui.SelectFileAsync("appsettings.Development.json");
+        await ui.AddKeyAsync("BadgeColourKey", "\"hello\"");
+
+        await ui.BackupsButton.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
+        await ui.BackupsButton.ClickAsync();
+        await ui.RightSidebar.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
+        await ui.AuditTab.ClickAsync();
+
+        await page.WaitForTimeoutAsync(600);
+
+        // The operation badge colour comes from a lookup keyed on the wire
+        // format ("add", "update", ...). If the client key casing drifts from
+        // the API's camelCase enum names, every badge silently falls back to
+        // the default grey (--text2) and the Audit panel loses its only visual
+        // signal for distinguishing an Add from a Delete.
+        //
+        // Rather than hard-coding the fallback grey (which differs between the
+        // dark and light themes), assert that no badge resolves to it.
+        // The badges live inside collapsed audit groups, so expand the first
+        // group before inspecting them.
+        var groupHeader = ui.AuditList.Locator(".audit-group-header").First;
+        await groupHeader.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
+        await groupHeader.ClickAsync();
+
+        var badges = ui.AuditOperationBadges;
+        await badges.First.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
+
+        var count = await badges.CountAsync();
+        count.Should().BeGreaterThan(0);
+
+        for (var i = 0; i < count; i++)
+        {
+            var badge = badges.Nth(i);
+            var text = (await badge.InnerTextAsync()).Trim();
+            var colour = await badge.EvaluateAsync<string>(
+                "el => getComputedStyle(el).color");
+
+            text.Should().NotBeEmpty();
+
+            // --text2 is the fallback used when the lookup misses. It is the
+            // only colour no operation is ever assigned, so no badge may
+            // resolve to it.
+            colour.Should().NotBe("rgb(136, 153, 170)"); // dark theme --text2
+            colour.Should().NotBe("rgb(100, 116, 139)"); // light theme --text2
+        }
+    }
+
+    [Fact]
     public async Task AuditTab_RefreshButton_ReloadsEntries()
     {
         var page = await fixture.NewPageAsync();

@@ -1184,10 +1184,14 @@ async function loadAuditLog() {
       return;
    }
 
+   // Keys must match the wire format: the API serialises AuditOperation with
+   // JsonStringEnumConverter(JsonNamingPolicy.CamelCase), so the values arrive
+   // camelCased ("add", "update", ...). PascalCase keys never matched, and
+   // every audit row silently fell back to the default colour.
    const opColor = {
-      Add: 'var(--green)', Update: 'var(--accent)', Delete: 'var(--red)',
-      Restore: 'var(--purple)', SaveRaw: 'var(--orange)',
-      AppendArrayItem: 'var(--green)', RemoveArrayItem: 'var(--red)'
+      add: 'var(--green)', update: 'var(--accent)', delete: 'var(--red)',
+      restore: 'var(--purple)', saveRaw: 'var(--orange)',
+      appendArrayItem: 'var(--green)', removeArrayItem: 'var(--red)'
    };
 
    // Group entries by keyPath

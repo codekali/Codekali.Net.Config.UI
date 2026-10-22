@@ -113,6 +113,7 @@ public sealed class ConfigUIPage(IPage page)
     public ILocator RightSidebar => Page.Locator("#right-sidebar");
     public ILocator BackupList => Page.Locator("#backup-list");
     public ILocator AuditList => Page.Locator("#audit-list");
+    public ILocator AuditOperationBadges => Page.Locator("#audit-list .audit-op");
     public ILocator NewBackupButton => Page.GetByText("+ New Backup");
     public ILocator BackupsTab => Page.Locator("#rs-tab-backups");
     public ILocator AuditTab => Page.Locator("#rs-tab-audit");
