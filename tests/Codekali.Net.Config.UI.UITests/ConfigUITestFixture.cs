@@ -128,11 +128,10 @@ public sealed class ConfigUITestFixture : IAsyncLifetime
         }
 
         var page = await context.NewPageAsync();
-        var url = AccessToken is not null
-            ? $"{ConfigUIPath}?token={Uri.EscapeDataString(AccessToken)}"
-            : ConfigUIPath;
 
-        await page.GotoAsync(url);
+        // The token travels in the X-Config-Token header only — query-string
+        // token support was removed in v1.3 and the server never reads it.
+        await page.GotoAsync(ConfigUIPath);
 
         // Wait for the file list to finish loading.
         await page.WaitForSelectorAsync("#file-list .file-item", new PageWaitForSelectorOptions

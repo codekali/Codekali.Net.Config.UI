@@ -234,28 +234,7 @@ When the list is set, a request from an address that is not on it receives **404
 
 ### Log redaction
 
-The access token is sent in the `X-Config-Token` **header**, never in the query string, so it does not appear in standard request URLs or IIS logs. Query-string token support was removed in v1.3.
-
-If an older proxy or log pipeline still records full request URLs, redact the `token` parameter before the request reaches your app:
-
-```csharp
-app.Use(async (ctx, next) =>
-{
-    if (ctx.Request.Query.ContainsKey("token"))
-    {
-        // Drop any legacy query-string token before it is ever logged.
-        ctx.Request.QueryString = new QueryString(
-            ctx.Request.QueryString.Value!.Split('&')
-                .Where(p => !p.StartsWith("token=", StringComparison.OrdinalIgnoreCase))
-                .ToList().Any()
-                ? "?" + string.Join('&', ctx.Request.QueryString.Value!
-                    .Split('&')
-                    .Where(p => !p.StartsWith("token=", StringComparison.OrdinalIgnoreCase)))
-                : "");
-    }
-    await next();
-});
-```
+The access token is sent in the `X-Config-Token` **header**, never in the query string, so it does not appear in standard request URLs or IIS logs. Query-string token support was removed in v1.3 and is not coming back.
 
 If your logging pipeline captures request headers, configure it to omit `X-Config-Token`:
 
