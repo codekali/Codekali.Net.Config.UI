@@ -229,6 +229,80 @@ public class SchemaSuppressionTests
         violations.Should().NotContain(v => v.KeyPath == "Marked");
     }
 
+    // ── the marker is matched as a token ───────────────────────────────────
+
+    [Fact]
+    public async Task MarkerTextInsideAValue_DoesNotSuppressTheKey()
+    {
+        var svc = BuildService();
+
+        // The value happens to contain the marker text, but it is not a comment.
+        // Matching the marker as a bare substring would silently exempt this
+        // key and hide a genuine violation.
+        var json = """
+            {
+              "Strict": "value with schema-ignore inside it"
+            }
+            """;
+
+        var violations = await svc.ValidateAsync(json);
+
+        violations.Should().Contain(v => v.KeyPath == "Strict" && v.Keyword == "type");
+    }
+
+    [Fact]
+    public async Task MarkerAsPartOfALongerWord_DoesNotSuppressTheKey()
+    {
+        var svc = BuildService();
+
+        // "schema-ignore-extra" is a different word, not the marker.
+        var json = """
+            {
+              // schema-ignore-extra
+              "Strict": "not-a-number"
+            }
+            """;
+
+        var violations = await svc.ValidateAsync(json);
+
+        violations.Should().Contain(v => v.KeyPath == "Strict" && v.Keyword == "type");
+    }
+
+    [Fact]
+    public async Task MarkerInsideABlockComment_IsNotRecognised()
+    {
+        var svc = BuildService();
+
+        // Only the line-comment form is the marker.
+        var json = """
+            {
+              /* schema-ignore */
+              "Strict": "not-a-number"
+            }
+            """;
+
+        var violations = await svc.ValidateAsync(json);
+
+        violations.Should().Contain(v => v.KeyPath == "Strict" && v.Keyword == "type");
+    }
+
+    [Fact]
+    public async Task MarkerWithNoSpaceAfterTheSlashes_SuppressesTheKey()
+    {
+        var svc = BuildService();
+
+        var json = """
+            {
+              //schema-ignore
+              "Strict": "not-a-number"
+            }
+            """;
+
+        var violations = await svc.ValidateAsync(json);
+
+        violations.Should().NotContain(v => v.KeyPath == "Strict");
+    }
+
     // ── no marker anywhere ─────────────────────────────────────────────────
 
     [Fact]

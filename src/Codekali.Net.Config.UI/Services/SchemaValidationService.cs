@@ -27,6 +27,23 @@ internal sealed class SchemaValidationService : ISchemaValidationService
     /// </summary>
     private const string SuppressionMarker = "schema-ignore";
 
+    /// <summary>
+    /// Matches the suppression marker as a whole comment token — <c>//</c>
+    /// followed by optional whitespace and the marker, not followed by a word
+    /// character or a hyphen.
+    /// </summary>
+    /// <remarks>
+    /// The marker is matched as a token rather than as a bare substring so
+    /// that a key whose <em>value</em> happens to contain the text
+    /// "schema-ignore" is not silently exempted from validation. The
+    /// negative lookahead also rejects a longer word that merely starts with
+    /// the marker, such as "schema-ignore-extra", while still allowing
+    /// trailing prose after the marker ("// schema-ignore — set by CI").
+    /// </remarks>
+    private static readonly Regex _suppressionMarkerPattern = new(
+        @"//\s*" + Regex.Escape(SuppressionMarker) + @"(?![\w-])",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     private readonly ConfigUIOptions _options;
     private readonly ILogger<SchemaValidationService> _logger;
 
@@ -99,7 +116,7 @@ internal sealed class SchemaValidationService : ISchemaValidationService
 
             if (trimmed.Length == 0) continue;
 
-            var hasMarker = line.Contains(SuppressionMarker, StringComparison.OrdinalIgnoreCase);
+            var hasMarker = _suppressionMarkerPattern.IsMatch(line);
 
             // A quoted key at the start of the line: "Key": value
             var keyMatch = Regex.Match(trimmed, "^\"(?<key>[^\"]+)\"\\s*:");

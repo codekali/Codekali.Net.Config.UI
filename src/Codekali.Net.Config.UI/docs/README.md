@@ -156,7 +156,7 @@ If a value is intentionally outside the schema, mark it with a `// schema-ignore
 }
 ```
 
-The marker may sit on the same line as the key or on the line immediately above it.
+The marker may sit on the same line as the key or on the line immediately above it. It must be a `//` line comment whose text is exactly `schema-ignore` — prose may follow it (`// schema-ignore — set by CI`), but a longer word that merely starts with it (`schema-ignore-extra`) is not the marker, and neither is the text appearing inside a value.
 
 ---
 
