@@ -47,6 +47,7 @@ public sealed class ConfigUIPage(IPage page)
     public ILocator TreeView => Page.Locator("#tree-view");
     public ILocator RawView => Page.Locator("#raw-view");
     public ILocator MonacoContainer => Page.Locator("#monaco-editor-container");
+    public ILocator MonacoStatus => Page.Locator("#monaco-status");
     public ILocator RawEditorFallback => Page.Locator("#raw-editor-ta");
     public ILocator SchemaViolationsBanner => Page.Locator("#schema-violations");
 
@@ -181,11 +182,15 @@ public sealed class ConfigUIPage(IPage page)
         return await Toasts.First.InnerTextAsync();
     }
 
-    /// <summary>Gets the Monaco editor content via JS evaluation (bypasses the DOM).</summary>
+    /// <summary>
+    /// Gets the Monaco editor content via JS evaluation (bypasses the DOM).
+    /// The editor instance is a script-scoped <c>let</c> binding, so it is
+    /// reached by its bare identifier rather than through <c>window</c>.
+    /// </summary>
     public async Task<string> GetMonacoContentAsync()
     {
         var content = await Page.EvaluateAsync<string>(
-            "() => window._monacoInstance?.getValue() ?? ''");
+            "() => (typeof _monacoInstance !== 'undefined' && _monacoInstance) ? _monacoInstance.getValue() : ''");
         return content ?? string.Empty;
     }
 
@@ -193,6 +198,6 @@ public sealed class ConfigUIPage(IPage page)
     public async Task SetMonacoContentAsync(string json)
     {
         await Page.EvaluateAsync(
-            "content => window._monacoInstance?.setValue(content)", json);
+            "content => { if (typeof _monacoInstance !== 'undefined' && _monacoInstance) _monacoInstance.setValue(content); }", json);
     }
 }

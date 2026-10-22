@@ -100,9 +100,17 @@ namespace Codekali.Net.Config.UI.Middleware
                 if (parts.Length >= 3)
                 {
                     var fileName = Uri.UnescapeDataString(parts[1]);
-                    var action = apiPath.Contains(':') ? parts[2] : string.Join('/', parts[2..]);
-                    if (_fileRoutes.TryGetValue((method, action), out var handler))
-                    { await handler(ctx, fileName).ConfigureAwait(false); return; }
+
+                    // The action may be followed by a key path, e.g.
+                    // "entries/Logging%3ALogLevel" (DELETE) or "entries" (GET/POST).
+                    // Try the longest suffix first so "backups/diff" is not mistaken
+                    // for the "backups" action, then fall back to shorter suffixes.
+                    for (var take = parts.Length - 2; take >= 1; take--)
+                    {
+                        var action = string.Join('/', parts.Skip(2).Take(take));
+                        if (_fileRoutes.TryGetValue((method, action), out var handler))
+                        { await handler(ctx, fileName).ConfigureAwait(false); return; }
+                    }
                 }
             }
 

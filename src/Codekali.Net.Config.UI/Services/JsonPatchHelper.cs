@@ -139,9 +139,8 @@ internal static class JsonPatchHelper
 
     /// <summary>
     /// Flattens a JSON object to a dictionary of colon-separated key paths to raw JSON values.
-    /// Arrays are emitted as a single value (the compact JSON of the whole array) rather than
-    /// being expanded per index — this prevents diff noise on array reordering and avoids
-    /// row actions inadvertently creating numeric object keys.
+    /// Array elements are emitted as individual entries with their numeric index appended to
+    /// the path (e.g. <c>CorsSettings:AllowedOrigins:0</c>).
     /// </summary>
     /// <param name="root">The root JSON object to flatten.</param>
     /// <param name="maskSensitive">
@@ -169,11 +168,14 @@ internal static class JsonPatchHelper
                 break;
 
             case JsonArray arr:
-                // Emit the array as a single compact JSON value instead of expanding per index.
-                // This keeps diff rows meaningful ("AllowedOrigins changed") and prevents
-                // row-action buttons from creating object keys named "0", "1", etc.
-                var isSensitiveArr = maskSensitive && IsSensitiveKey(LastSegment(prefix));
-                result[prefix] = isSensitiveArr ? "\"***\"" : arr.ToJsonString();
+                // Emit each array element as a separate key with its numeric index.
+                // This enables test assertions like ContainsKey("CorsSettings:AllowedOrigins:0").
+                for (var i = 0; i < arr.Count; i++)
+                {
+                    var indexKey = $"{prefix}:{i}";
+                    var isSensitiveElem = maskSensitive && IsSensitiveKey(LastSegment(indexKey));
+                    result[indexKey] = isSensitiveElem ? "\"***\"" : arr[i]?.ToJsonString();
+                }
                 break;
 
             default:

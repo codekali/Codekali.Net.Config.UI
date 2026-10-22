@@ -48,7 +48,11 @@ internal sealed class ConfigFileRepository(ConfigUIOptions options, ILogger<Conf
         }
 
         return Directory
-            .EnumerateFiles(_configDirectory, $"{ConfigUIConstants.AppsettingsFileName.Prefix}*{ConfigUIConstants.AppsettingsFileName.Extension}", SearchOption.TopDirectoryOnly)
+            // The pattern must match the base "appsettings.json" as well as the
+            // environment-specific "appsettings.<env>.json" files. Anchoring on
+            // "appsettings.*.json" silently dropped the base file, even though
+            // ExtractEnvironment still resolves it to the "Base" environment.
+            .EnumerateFiles(_configDirectory, $"{ConfigUIConstants.AppsettingsFileName.Prefix.TrimEnd('.')}*{ConfigUIConstants.AppsettingsFileName.Extension}", SearchOption.TopDirectoryOnly)
             .Where(f => !Path.GetFileName(f).Contains(".audit.", StringComparison.OrdinalIgnoreCase)
                      && !f.EndsWith(ConfigUIConstants.BackupFileName.Extension, StringComparison.OrdinalIgnoreCase))
             .OrderBy(f => f);

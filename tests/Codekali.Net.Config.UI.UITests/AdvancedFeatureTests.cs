@@ -23,8 +23,13 @@ public sealed class AdvancedFeatureTests(ConfigUITestFixture fixture)
             State = WaitForSelectorState.Visible
         });
 
-        // The tree-type-badge for an array shows [N]. Look for any badge containing "[".
-        var badge = page.Locator(".tree-type-badge").Filter(new LocatorFilterOptions { HasText = "[" }).First;
+        // "Cors:Origins" is a nested array, so its badge only renders once the
+        // parent object is expanded.
+        await ui.ExpandToggleForKey("Cors").ClickAsync();
+        await page.WaitForTimeoutAsync(300);
+
+        // The tree-type-badge for an array shows [N].
+        var badge = page.Locator(".tree-type-badge").Filter(new LocatorFilterOptions { HasText = "[1]" }).First;
         await badge.WaitForAsync(new LocatorWaitForOptions
         {
             State = WaitForSelectorState.Visible,
@@ -90,13 +95,13 @@ public sealed class AdvancedFeatureTests(ConfigUITestFixture fixture)
         await ui.ExpandToggleForKey("DeleteMeArray").ClickAsync();
         await page.WaitForTimeoutAsync(300);
 
-        // More reliable: find the first array-item row by its btn-danger.
-        var delBtn = page.Locator(".tree-node .row-actions .btn-danger").First;
+        // Target an array *item's* remove button. The array node itself also has
+        // a .btn-danger ("Delete array"), so the locator has to skip it.
+        var delBtn = page.Locator("button[title='Remove item']").First;
         await delBtn.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = 3000 });
 
-        // Hover parent to reveal action.
-        var itemRows = page.Locator(".tree-node").Nth(1);
-        await itemRows.HoverAsync();
+        // Hover the item row to reveal the action button.
+        await delBtn.HoverAsync();
         await delBtn.ClickAsync();
 
         await ui.ModalBackdrop.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible });

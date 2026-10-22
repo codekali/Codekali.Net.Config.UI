@@ -657,12 +657,8 @@ internal static class JsonCommentPreservingWriter
 
         // Use string surgery to insert the new item before the closing ']'.
         var itemJson = newItem.ToString(Formatting.None);
-        var indentUnit = DetectIndentUnit(originalJson);
-        var depth = segments.Length + 1;          // array items are one deeper
-        var itemIndent = string.Concat(Enumerable.Repeat(indentUnit, depth));
-        var formatted = $"{itemIndent}{itemJson}";
 
-        return (InsertArrayItem(originalJson, keyPath, formatted), null);
+        return (InsertArrayItem(originalJson, keyPath, itemJson), null);
     }
 
     /// <summary>
@@ -696,7 +692,7 @@ internal static class JsonCommentPreservingWriter
     /// Inserts a formatted item line before the closing <c>]</c> of the array
     /// identified by <paramref name="keyPath"/> in <paramref name="source"/>.
     /// </summary>
-    private static string InsertArrayItem(string source, string keyPath, string formattedItem)
+    private static string InsertArrayItem(string source, string keyPath, string itemJson)
     {
         // Locate the array's '[' using the same key-scanning approach as FindOpenBrace.
         var segments = SplitPath(keyPath);
@@ -717,13 +713,55 @@ internal static class JsonCommentPreservingWriter
             insertAt--;
         insertAt++;
 
-        bool hasItems = arrToken.Count > 0;  // count was already incremented by Add
-        // The original array (before Add) had Count-1 items.
-        bool hadItemsBefore = arrToken.Count > 1;
-        string separator = hadItemsBefore ? "," : string.Empty;
-        string insertion = $"{separator}\n{formattedItem}\n";
+        // The array is re-parsed from the source, so its count is the number of
+        // items already present — the item being added is not in it yet. A
+        // separating comma is needed whenever the array is non-empty.
+        bool hadItems = arrToken.Count > 0;
+        string separator = hadItems ? "," : string.Empty;
+
+        // Indent the new item to match the items already in the array. When the
+        // array is empty, fall back to one indent unit deeper than the key.
+        string itemIndent = hadItems
+            ? DetectItemIndent(source, openBracket)
+            : string.Concat(Enumerable.Repeat(DetectIndentUnit(source), segments.Length + 1));
+
+        // Keep the closing bracket's own indentation: it sits on its own line
+        // after the last item, so re-use the whitespace that preceded it.
+        var tail = source[insertAt..(closeBracket - 1)];
+        int lastNewline = tail.LastIndexOf('\n');
+        string closingIndent = lastNewline >= 0 ? tail[(lastNewline + 1)..] : tail;
+
+        string insertion = $"{separator}\n{itemIndent}{itemJson}\n{closingIndent}";
 
         return source[..insertAt] + insertion + source[(closeBracket - 1)..];
+    }
+
+    /// <summary>
+    /// Returns the leading whitespace of the first item line inside the array
+    /// that starts at <paramref name="openBracket"/>, so a newly appended item
+    /// lines up with its siblings.
+    /// </summary>
+    private static string DetectItemIndent(string source, int openBracket)
+    {
+        int i = openBracket + 1;
+        while (i < source.Length)
+        {
+            char c = source[i];
+            if (c == ' ' || c == '\t') { i++; continue; }
+            if (c == '\r' || c == '\n')
+            {
+                // Move to the next line and measure its indentation.
+                int lineStart = i;
+                while (lineStart < source.Length && (source[lineStart] == '\r' || source[lineStart] == '\n'))
+                    lineStart++;
+                int indentEnd = lineStart;
+                while (indentEnd < source.Length && (source[indentEnd] == ' ' || source[indentEnd] == '\t'))
+                    indentEnd++;
+                return indentEnd > lineStart ? source[lineStart..indentEnd] : string.Empty;
+            }
+            break;
+        }
+        return string.Empty;
     }
 
     /// <summary>

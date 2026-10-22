@@ -24,42 +24,59 @@ namespace Codekali.Net.Config.UI.Middleware
             html = html.Replace("__CONFIG_UI_ACCESS_TOKEN__", _options.AccessToken ?? string.Empty);
             html = html.Replace("__CONFIG_UI_SHOW_RELOAD_WARNING__", _options.ShowReloadWarning.ToString().ToLower());
 
-            // Inject the Monaco base URL so air-gapped environments can point the
-            // editor at a self-hosted copy instead of the public CDN.
-            html = html.Replace("__CONFIG_UI_MONACO_BASE_URL__", ResolveMonacoBaseUrl(_options));
-
             ctx.Response.ContentType = "text/html; charset=utf-8";
             await ctx.Response.WriteAsync(html, ctx.RequestAborted).ConfigureAwait(false);
         }
 
-        /// <summary>
-        /// Returns the Monaco Editor base URL to inject into the page.
-        /// Falls back to the public jsDelivr CDN when no override is configured.
-        /// </summary>
-        private static string ResolveMonacoBaseUrl(ConfigUIOptions options)
-        {
-            const string defaultCdn = "https://cdn.jsdelivr.net/npm/monaco-editor@0.47.0/min";
-
-            if (string.IsNullOrWhiteSpace(options.MonacoBaseUrl))
-                return defaultCdn;
-
-            // Normalise: strip any trailing slash so the page can append "/vs/...".
-            var baseUrl = options.MonacoBaseUrl.Trim().TrimEnd('/');
-
-            // A caller may supply the full "…/min" path already, or just the root.
-            // Detect the ".../min" suffix so the JS does not append it twice.
-            return baseUrl.EndsWith("/min", StringComparison.OrdinalIgnoreCase) ? baseUrl : baseUrl + "/min";
-        }
-
         public static async Task ServeEmbeddedResourceAsync(HttpContext ctx, string subPath)
         {
+            // Binary assets (fonts, images) must be streamed byte-for-byte. Decoding
+            // them as UTF-8 text corrupts the payload — a mangled TTF fails to
+            // parse in the browser and the glyphs never render.
+            if (ConfigUIMiddlewareHelpers.IsBinaryAsset(subPath))
+            {
+                var bytes = ReadEmbeddedResourceBytes(subPath);
+                if (bytes is null) { ctx.Response.StatusCode = 404; return; }
+                ctx.Response.ContentType = ConfigUIMiddlewareHelpers.GetContentType(subPath);
+                await ctx.Response.Body.WriteAsync(bytes, ctx.RequestAborted).ConfigureAwait(false);
+                return;
+            }
+
             var content = ReadEmbeddedResource(subPath);
             if (content is null) { ctx.Response.StatusCode = 404; return; }
             ctx.Response.ContentType = ConfigUIMiddlewareHelpers.GetContentType(subPath);
             await ctx.Response.WriteAsync(content, ctx.RequestAborted).ConfigureAwait(false);
         }
 
+        /// <summary>
+        /// Reads an embedded resource as raw bytes, without any text decoding.
+        /// </summary>
+        public static byte[]? ReadEmbeddedResourceBytes(string subPath)
+        {
+            var resourceName = ResolveResourceName(subPath);
+            if (resourceName is null) return null;
+
+            using var stream = typeof(ConfigUIStaticHandler).Assembly.GetManifestResourceStream(resourceName)!;
+            using var buffer = new MemoryStream();
+            stream.CopyTo(buffer);
+            return buffer.ToArray();
+        }
+
         public static string? ReadEmbeddedResource(string subPath)
+        {
+            var resourceName = ResolveResourceName(subPath);
+            if (resourceName is null) return null;
+
+            using var stream = typeof(ConfigUIStaticHandler).Assembly.GetManifestResourceStream(resourceName)!;
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            return reader.ReadToEnd();
+        }
+
+        /// <summary>
+        /// Maps a request sub-path to the name of the embedded resource that
+        /// serves it, or <c>null</c> when no such resource is embedded.
+        /// </summary>
+        private static string? ResolveResourceName(string subPath)
         {
             var assembly = typeof(ConfigUIStaticHandler).Assembly;
 
@@ -82,11 +99,7 @@ namespace Codekali.Net.Config.UI.Middleware
                     .FirstOrDefault(n => n.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
             }
 
-            if (resourceName is null) return null;
-
-            using var stream = assembly.GetManifestResourceStream(resourceName)!;
-            using var reader = new StreamReader(stream, Encoding.UTF8);
-            return reader.ReadToEnd();
+            return resourceName;
         }
 
         private static string? ToMinPath(string subPath)

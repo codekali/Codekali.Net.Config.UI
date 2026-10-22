@@ -183,11 +183,6 @@ public sealed class ConfigUIOptions
     public int BackupRetentionDays { get; set; } = 30;
 
     /// <summary>
-    /// Base URL for a self-hosted Monaco Editor (e.g. <c>"https://mycdn.com/monaco"</c>).
-    /// When set, overrides the default jsDelivr CDN URL. Defaults to <c>null</c>.
-    /// </summary>
-    public string? MonacoBaseUrl { get; set; }
-    /// <summary>
     /// Absolute or relative path to a JSON Schema file (draft-07 subset).
     /// When set, the UI validates the current file against the schema on load
     /// and before every save, surfacing violations inline in the tree view.

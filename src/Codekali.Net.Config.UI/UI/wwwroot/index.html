@@ -7,7 +7,7 @@
     <title>Config UI — Codekali</title>
     <link rel="stylesheet" href="__CONFIG_UI_PATH_PREFIX__/css/NetConfigUI.css">
     <link rel="stylesheet" data-name="vs/editor/editor.main"
-          href="__CONFIG_UI_MONACO_BASE_URL__/vs/editor/editor.main.css">
+          href="__CONFIG_UI_PATH_PREFIX__/vs/editor/editor.main.css">
 </head>
 <body>
     <div class="app">
@@ -370,12 +370,22 @@
         window.SHOW_RELOAD_WARNING = '__CONFIG_UI_SHOW_RELOAD_WARNING__' === 'true';
         window.CONFIG_UI_ACCESS_TOKEN = '__CONFIG_UI_ACCESS_TOKEN__';
     </script>
-    <script src="__CONFIG_UI_MONACO_BASE_URL__/vs/loader.js"></script>
+    <script src="__CONFIG_UI_PATH_PREFIX__/vs/loader.js"></script>
     <script>
-        require.config({ paths: { vs: '__CONFIG_UI_MONACO_BASE_URL__/vs' } });
+        require.config({ paths: { vs: '__CONFIG_UI_PATH_PREFIX__/vs' } });
+        // Monaco runs its language services in web workers. Every worker is
+        // started from the same bootstrap script (workerMain.js), which then
+        // loads the language-specific module over AMD. The bootstrap resolves
+        // its own modules relative to its own URL, so the bundled copy under
+        // the app's path prefix is used — the UI never talks to a CDN.
+        window.MonacoEnvironment = {
+            getWorkerUrl: function () {
+                return '__CONFIG_UI_PATH_PREFIX__/vs/base/worker/workerMain.js';
+            }
+        };
         window.monacoReady = new Promise((resolve, reject) => {
             require(['vs/editor/editor.main'], function (m) { resolve(m); },
-                function (e) { console.warn('[ConfigUI] Monaco CDN failed — fallback active.', e); reject(e); });
+                function (e) { console.warn('[ConfigUI] Monaco failed to load — fallback active.', e); reject(e); });
         });
     </script>
     <script type="text/javascript" src="__CONFIG_UI_PATH_PREFIX__/js/NetConfigUI.js"></script>

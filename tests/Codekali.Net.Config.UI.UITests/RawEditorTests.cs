@@ -6,9 +6,9 @@ namespace Codekali.Net.Config.UI.UITests;
 
 /// <summary>
 /// Tests the Raw JSON editor panel.
-/// NOTE: Monaco always loads from CDN in these tests, so the fallback textarea
-/// (#raw-editor-ta) is always hidden. All content read/write goes through the
-/// Monaco JS API (window._monacoInstance).
+/// NOTE: Monaco is served from the copy bundled inside the package, so the
+/// fallback textarea (#raw-editor-ta) is always hidden. All content read/write
+/// goes through the Monaco JS API (_monacoInstance).
 /// </summary>
 [Collection("ConfigUI")]
 public sealed class RawEditorTests(ConfigUITestFixture fixture)
@@ -22,7 +22,7 @@ public sealed class RawEditorTests(ConfigUITestFixture fixture)
         await ui.RawView.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
         // Give Monaco up to 3 s to finish mounting.
         await page.WaitForFunctionAsync(
-            "() => !!window._monacoInstance && window._monacoInstance.getValue().length > 0",
+            "() => typeof _monacoInstance !== 'undefined' && !!_monacoInstance && _monacoInstance.getValue().length > 0",
             null,
             new PageWaitForFunctionOptions { Timeout = 3000 });
     }
@@ -204,7 +204,7 @@ public sealed class RawEditorTests(ConfigUITestFixture fixture)
 
         // Wait for Monaco to reload with the new file's content.
         await page.WaitForFunctionAsync(
-            "() => window._monacoInstance?.getValue().includes('Warning')",
+            "() => typeof _monacoInstance !== 'undefined' && !!_monacoInstance && _monacoInstance.getValue().includes('Warning')",
             null,
             new PageWaitForFunctionOptions { Timeout = 5000 });
 

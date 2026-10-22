@@ -61,9 +61,12 @@ builder.Services.AddConfigUI(options =>
     options.MaxAuditLogEntries       = 500;                    // 0 = no trimming
     options.ForwardAuditToLogger     = false;
     options.SchemaPath               = "appsettings.schema.json";
-    options.MonacoBaseUrl            = null;                   // e.g. "https://cdn.internal/monaco"
 });
 ```
+
+### Configuration directory
+
+`ConfigDirectory` selects which folder the UI reads and writes `appsettings` files from. It defaults to the process's current directory, and can also be set with the `CONFIGUI_CONFIG_DIRECTORY` environment variable — the option wins when both are present.
 
 ### Access token
 
@@ -327,20 +330,11 @@ The archive is written as JSON Lines so it can be streamed or piped into a log s
 
 ## Air-gapped and offline environments
 
-The raw JSON editor loads Monaco Editor from jsDelivr. In an air-gapped environment, point the library at a self-hosted copy:
+The Config UI has **no external runtime dependency**. The Monaco Editor is bundled inside the NuGet package and served from the app's own path prefix (`/config-ui/vs/...`), so the raw JSON editor loads with syntax highlighting, bracket matching and schema autocomplete with no internet access and no CDN request.
 
-```csharp
-builder.Services.AddConfigUI(options =>
-{
-    options.MonacoBaseUrl = "https://cdn.internal/monaco";
-});
-```
+The bundle carries the core editor, the base worker bootstrap, the codicon font, the JSON language worker and its localisation bundle — about 4 MB in total, well below the ~13 MB of the full upstream distribution.
 
-The base URL may be the root of a Monaco distribution or the full `.../min` path — both are handled. The loader, the editor stylesheet, and the `vs` module path are all rewritten to point at the override.
-
-If the CDN cannot be reached at all, the UI **falls back automatically to a plain `<textarea>` raw editor** and shows a warning badge. The tree editor, diff view, and every other feature keep working — only the syntax highlighting and bracket matching are lost. The same fallback also covers a transient CDN outage on a normal network.
-
-For a fully offline deployment, mirror the Monaco distribution on your own network and set `MonacoBaseUrl`; the library itself has no other external dependency at runtime.
+If the editor cannot be initialised for any reason, the UI **falls back automatically to a plain `<textarea>` raw editor** and shows a warning badge. The tree editor, diff view, and every other feature keep working — only the syntax highlighting and bracket matching are lost.
 
 ---
 
@@ -382,7 +376,7 @@ Because the writer never re-emits the document, the result is that a file contai
 - **Backup retention policy** — `MaxBackupsPerFile` and `BackupRetentionDays`
 - **Audit log trimming** — `MaxAuditLogEntries`, plus a `?from=&to=` date-range filter
 - **`// schema-ignore`** — per-key suppression of schema violations
-- **Self-hosted Monaco** — `MonacoBaseUrl` for air-gapped environments
+- **Bundled Monaco Editor** — the editor ships inside the package; no CDN request at runtime
 - **In-UI reload warning** — banner reminding developers to use `IOptionsSnapshot`/`IOptionsMonitor`
 
 ## v1.2

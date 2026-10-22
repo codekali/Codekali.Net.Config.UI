@@ -132,7 +132,20 @@ namespace Codekali.Net.Config.UI.Middleware
                 return true;
 
             var ext = Path.GetExtension(subPath).ToLowerInvariant();
-            return ext is ".css" or ".js" or ".html" or ".map" or ".ico" or ".png" or ".svg";
+            return ext is ".css" or ".js" or ".html" or ".map" or ".ico" or ".png" or ".svg"
+                or ".ttf" or ".woff" or ".woff2";
+        }
+
+        /// <summary>
+        /// Returns true when the asset must be streamed as raw bytes rather than
+        /// decoded as text. Fonts and images are binary; decoding them as UTF-8
+        /// corrupts the payload and the browser fails to parse it.
+        /// </summary>
+        public static bool IsBinaryAsset(string path)
+        {
+            var ext = Path.GetExtension(path).ToLowerInvariant();
+            return ext is ".ttf" or ".otf" or ".woff" or ".woff2" or ".eot"
+                or ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".ico";
         }
 
         public static string GetContentType(string path)
@@ -146,6 +159,9 @@ namespace Codekali.Net.Config.UI.Middleware
                 ".ico" => "image/x-icon",
                 ".png" => "image/png",
                 ".svg" => "image/svg+xml",
+                ".ttf" => "font/ttf",
+                ".woff" => "font/woff",
+                ".woff2" => "font/woff2",
                 _ => "text/plain; charset=utf-8"
             };
         }

@@ -19,7 +19,16 @@ public sealed class ConfigUITestFixture : IAsyncLifetime
 {
     // ── Configuration ─────────────────────────────────────────────────────
     public string BaseUrl { get; private set; } = "http://localhost:5100";
-    public string ConfigUIPath => $"{BaseUrl}/config-ui";
+
+    /// <summary>
+    /// The path prefix the Config UI is mounted at. Defaults to <c>/config-ui</c>;
+    /// override with <c>CONFIGUI_TEST_PATH_PREFIX</c> when running against an
+    /// instance that uses a different prefix (the sample app uses
+    /// <c>/configuration</c>).
+    /// </summary>
+    public string PathPrefix { get; private set; } = "/config-ui";
+
+    public string ConfigUIPath => $"{BaseUrl}{PathPrefix}";
     public string? AccessToken { get; private set; }
 
     // ── Playwright ────────────────────────────────────────────────────────
@@ -38,10 +47,17 @@ public sealed class ConfigUITestFixture : IAsyncLifetime
     {
         BaseUrl = Environment.GetEnvironmentVariable("CONFIGUI_TEST_URL") ?? BaseUrl;
         AccessToken = Environment.GetEnvironmentVariable("CONFIGUI_ACCESS_TOKEN");
+        PathPrefix = NormalizePathPrefix(
+            Environment.GetEnvironmentVariable("CONFIGUI_TEST_PATH_PREFIX"));
 
-        // Resolve the config directory — either the sample app's own directory
-        // (when we start the process ourselves) or a temp directory.
-        ConfigDirectory = ResolveSampleAppDirectory()
+        // The config directory is always a throwaway one. Seeding the sample
+        // app's own directory would rewrite tracked appsettings files, and the
+        // library would then edit the application's real configuration.
+        //
+        // When running against an already-running instance, that instance has
+        // to be pointed at the same directory — set
+        // CONFIGUI_TEST_CONFIG_DIRECTORY to agree on one.
+        ConfigDirectory = Environment.GetEnvironmentVariable("CONFIGUI_TEST_CONFIG_DIRECTORY")
             ?? Path.Combine(Path.GetTempPath(), "configui-uitests-" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(ConfigDirectory);
 
@@ -70,6 +86,17 @@ public sealed class ConfigUITestFixture : IAsyncLifetime
 
         _hostProcess?.Kill(entireProcessTree: true);
         _hostProcess?.Dispose();
+
+        // Remove the throwaway config directory.
+        try
+        {
+            if (Directory.Exists(ConfigDirectory))
+                Directory.Delete(ConfigDirectory, recursive: true);
+        }
+        catch (IOException)
+        {
+            // A leftover temp directory is not worth failing the test run over.
+        }
     }
 
     // ── Page factory ──────────────────────────────────────────────────────
@@ -258,6 +285,28 @@ public sealed class ConfigUITestFixture : IAsyncLifetime
 
         var sampleApp = Path.Combine(dir.FullName, "samples", "SampleWebApp");
         return Directory.Exists(sampleApp) ? sampleApp : null;
+    }
+
+    /// <summary>
+    /// Normalises a path prefix to a leading-slash, no-trailing-slash form.
+    /// A POSIX-style value such as <c>/configuration</c> is safe, but a value
+    /// that has been mangled into a Windows path (some shells rewrite a
+    /// leading-slash argument) must not be appended verbatim to the base URL.
+    /// </summary>
+    private static string NormalizePathPrefix(string? raw)
+    {
+        var prefix = (raw ?? "/config-ui").Trim();
+
+        // Guard against a value that arrived as an absolute filesystem path
+        // rather than a URL path — keep only the last segment.
+        if (prefix.Contains('\\') || (prefix.Length > 1 && prefix[1] == ':'))
+        {
+            var segments = prefix.Split('\\', '/');
+            prefix = "/" + segments.Last(seg => !string.IsNullOrWhiteSpace(seg));
+        }
+
+        if (!prefix.StartsWith('/')) prefix = "/" + prefix;
+        return prefix.TrimEnd('/');
     }
 }
 

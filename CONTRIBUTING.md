@@ -36,6 +36,8 @@ src/Codekali.Net.Config.UI/
 ├── Extensions/     ServiceCollectionExtensions (AddConfigUI / UseConfigUI),
 │                   JsonCommentPreservingWriter, LaunchSettingsTokenWriter
 └── UI/wwwroot/     index.html, NetConfigUI.js, NetConfigUI.css (embedded SPA)
+                   vs/ — bundled Monaco Editor 0.47 (loader, core, codicon font,
+                        JSON worker, and the two localisation bundles)
 
 samples/SampleWebApp/   Reference application
 tests/                  Unit & integration tests (xUnit, Moq, FluentAssertions)
@@ -77,6 +79,8 @@ dotnet pack -c Release
 **Backup policy** — backups are not created automatically on every save. Users trigger them explicitly via the UI. The `IBackupService` is also called internally before environment swap operations.
 
 **Middleware guard order** — static assets (CSS, JS) are served before the environment and token guards so the login page renders correctly on restricted environments.
+
+**Monaco is bundled, not fetched** — the editor ships inside the package (`UI/wwwroot/vs/`) and is served from the app's own path prefix. There is no CDN request at runtime, so the UI works fully offline. `MonacoEnvironment.getWorkerUrl` in `index.html` points the web-worker bootstrap at the bundled `base/worker/workerMain.js`; the bootstrap then loads the language-specific module over AMD, using its own relative paths.
 
 ---
 

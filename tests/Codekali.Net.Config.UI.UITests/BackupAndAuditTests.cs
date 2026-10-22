@@ -248,7 +248,8 @@ public sealed class BackupAndAuditTests(ConfigUITestFixture fixture)
         await ui.AuditTab.ClickAsync();
         await page.WaitForTimeoutAsync(400);
 
-        var refreshBtn = page.GetByText("↻ Refresh");
+        // Scope to the audit panel — several panels render a "↻ Refresh" button.
+        var refreshBtn = page.Locator("#rs-panel-audit").GetByText("↻ Refresh");
         await refreshBtn.ClickAsync();
         await page.WaitForTimeoutAsync(600);
 

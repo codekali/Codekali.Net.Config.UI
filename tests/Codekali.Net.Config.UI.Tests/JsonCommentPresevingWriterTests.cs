@@ -156,6 +156,69 @@ public class JsonCommentPreservingWriterTests
     }
 
     [Fact]
+    public void AppendToArray_ProducesValidJson_ForExistingArray()
+    {
+        var (result, error) = JsonCommentPreservingWriter.AppendToArray(
+            ArrayJson, "AllowedOrigins", "\"https://new.com\"");
+
+        error.Should().BeNull();
+
+        // The appended item must be separated from the previous one by a comma,
+        // otherwise the file is no longer parseable.
+        JsonCommentPreservingWriter.Validate(result).Should().BeNull();
+    }
+
+    [Fact]
+    public void AppendToArray_ProducesValidJson_ForSingleItemArray()
+    {
+        const string json = """
+            {
+              "AllowedOrigins": [
+                "https://example.com"
+              ]
+            }
+            """;
+
+        var (result, error) = JsonCommentPreservingWriter.AppendToArray(
+            json, "AllowedOrigins", "\"https://new.com\"");
+
+        error.Should().BeNull();
+        JsonCommentPreservingWriter.Validate(result).Should().BeNull();
+    }
+
+    [Fact]
+    public void AppendToArray_IndentsNewItem_ToMatchExistingItems()
+    {
+        var (result, error) = JsonCommentPreservingWriter.AppendToArray(
+            ArrayJson, "AllowedOrigins", "\"https://new.com\"");
+
+        error.Should().BeNull();
+
+        // The new item sits on its own line, indented like its siblings.
+        var lines = result.Split('\n');
+        var newItemLine = lines.First(l => l.Contains("\"https://new.com\""));
+        var siblingLine = lines.First(l => l.Contains("\"https://example.com\""));
+
+        newItemLine.Should().Be(
+            siblingLine[..siblingLine.IndexOf('"')] + newItemLine[newItemLine.IndexOf('"')..]);
+    }
+
+    [Fact]
+    public void AppendToArray_KeepsClosingBracketIndentation()
+    {
+        var (result, error) = JsonCommentPreservingWriter.AppendToArray(
+            ArrayJson, "AllowedOrigins", "\"https://new.com\"");
+
+        error.Should().BeNull();
+
+        var lines = result.Split('\n');
+        var closeLine = lines.First(l => l.Trim() == "]");
+        var keyLine = lines.First(l => l.Contains("\"AllowedOrigins\""));
+
+        closeLine.TrimEnd('\r').Should().Be(keyLine[..keyLine.IndexOf('"')] + "]");
+    }
+
+    [Fact]
     public void AppendToArray_CreatesArray_WhenKeyNotPresent()
     {
         var (result, error) = JsonCommentPreservingWriter.AppendToArray(

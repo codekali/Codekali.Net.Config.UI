@@ -36,6 +36,34 @@ Point the tests at your already-running sample app:
 CONFIGUI_TEST_URL=http://localhost:5100 dotnet test
 ```
 
+If the instance mounts the Config UI at a path other than the default
+`/config-ui` (the sample app uses `/configuration`), set
+`CONFIGUI_TEST_PATH_PREFIX`:
+
+```bash
+CONFIGUI_TEST_URL=http://localhost:5100 \
+CONFIGUI_TEST_PATH_PREFIX=/configuration \
+dotnet test
+```
+
+The tests always work on a throwaway config directory, so they never modify
+your application's own `appsettings.json` files. When you run against an
+already-running instance, point that instance at the same directory with
+`CONFIGUI_CONFIG_DIRECTORY` and tell the tests about it with
+`CONFIGUI_TEST_CONFIG_DIRECTORY`:
+
+```bash
+# terminal 1 — the app under test
+CONFIGUI_CONFIG_DIRECTORY=/tmp/configui-shared \
+dotnet run --project samples/SampleWebApp
+
+# terminal 2 — the tests
+CONFIGUI_TEST_URL=http://localhost:5100 \
+CONFIGUI_TEST_PATH_PREFIX=/configuration \
+CONFIGUI_TEST_CONFIG_DIRECTORY=/tmp/configui-shared \
+dotnet test
+```
+
 ### Letting the tests start the host themselves (local dev)
 
 The fixture will `dotnet run` the sample app automatically if `CONFIGUI_TEST_URL` is not set. The sample app must be in `samples/SampleWebApp/` relative to the solution root.
@@ -82,6 +110,7 @@ Re-run and Chromium opens visually.
 | `Tests/SidebarAndNavigationTests.cs` | Sidebar file list, env pills, no-file state, nav switching, theme toggle |
 | `Tests/CrudOperationTests.cs` | Add key, inline edit (Enter/Escape/blur), delete + confirm modal, search/filter, sensitive masking |
 | `Tests/RawEditorTests.cs` | Tree↔Raw toggle, Monaco status badge, Ctrl+S save, Format, invalid JSON rejection |
+| `Tests/MonacoBundleTests.cs` | Monaco assets served from the app's path prefix, editor boots from the bundled copy, no external CDN request |
 | `Tests/SwapAndDiffTests.cs` | Swap panel key list, copy/move confirm modal, same-source guard; diff table rendering, identical files, reset on nav |
 | `Tests/BackupAndAuditTests.cs` | Sidebar open/close, create backup (default + custom name), diff modal, restore modal, delete backup, audit tab |
 | `Tests/AdvancedFeatureTests.cs` | Array add/append/delete badge, schema banner dismiss, assertion runner, read-only mode, refresh, welcome stats |

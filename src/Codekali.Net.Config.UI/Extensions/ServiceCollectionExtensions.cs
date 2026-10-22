@@ -36,6 +36,18 @@ public static class ServiceCollectionExtensions
     {
         var options = new ConfigUIOptions();
         configure?.Invoke(options);
+
+        // The config directory can also be supplied by the environment, which
+        // takes precedence over the current directory but not over an explicit
+        // setting. This is what the UI test harness uses to point the app at a
+        // throwaway directory instead of the application's own appsettings.
+        if (string.IsNullOrWhiteSpace(options.ConfigDirectory))
+        {
+            var envConfigDir = Environment.GetEnvironmentVariable("CONFIGUI_CONFIG_DIRECTORY");
+            if (!string.IsNullOrWhiteSpace(envConfigDir))
+                options.ConfigDirectory = envConfigDir;
+        }
+
         services.AddSingleton(options);
 
         services.AddSingleton<IConfigFileRepository, ConfigFileRepository>();
