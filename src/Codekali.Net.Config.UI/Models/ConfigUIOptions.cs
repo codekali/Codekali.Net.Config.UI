@@ -159,8 +159,9 @@ public sealed class ConfigUIOptions
 
     /// <summary>
     /// Maximum number of audit log entries to retain per file (default: 500).
-    /// Set to 0 or negative to disable trimming.
+    /// Set to 0 to disable trimming. Negative values are not allowed.
     /// </summary>
+    [System.ComponentModel.DataAnnotations.Range(0, int.MaxValue)]
     public int MaxAuditLogEntries { get; set; } = 500;
 
     /// <summary>
@@ -173,14 +174,16 @@ public sealed class ConfigUIOptions
 
     /// <summary>
     /// Maximum number of backup files to retain per appsettings file (default: 10).
-    /// Set to 0 or negative to disable pruning.
+    /// Set to 0 to disable pruning.
     /// </summary>
+    [System.ComponentModel.DataAnnotations.Range(0, int.MaxValue)]
     public int MaxBackupsPerFile { get; set; } = 10;
 
     /// <summary>
     /// Number of days to retain backup files (default: 30).
-    /// Set to 0 or negative to disable automatic cleanup.
+    /// Set to 0 to disable automatic cleanup.
     /// </summary>
+    [System.ComponentModel.DataAnnotations.Range(0, int.MaxValue)]
     public int BackupRetentionDays { get; set; } = 30;
 
     /// <summary>
