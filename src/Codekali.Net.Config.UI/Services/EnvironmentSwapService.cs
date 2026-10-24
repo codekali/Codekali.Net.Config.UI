@@ -227,22 +227,7 @@ internal sealed class EnvironmentSwapService(
     private async Task<(JsonObject? root, string? error)> LoadRootForReadAsync(
         string fileName, CancellationToken ct)
     {
-        var fullPath = repository.ResolvePath(fileName);
-        if (!repository.FileExists(fullPath))
-            return (null, $"File not found: {fileName}");
-
-        try
-        {
-            var raw = await repository.ReadAllTextAsync(fullPath, ct).ConfigureAwait(false);
-            var root = JsonPatchHelper.ParseObject(raw);
-            if (root is null)
-                return (null, $"'{fileName}' does not contain a valid JSON object.");
-            return (root, null);
-        }
-        catch (Exception ex)
-        {
-            return (null, $"Failed to read '{fileName}': {ex.Message}");
-        }
+        return await InternalHelpers.LoadRootForReadAsync(repository, fileName, ct, logger).ConfigureAwait(false);
     }
 
     private async Task<string> ReadRawAsync(string fileName, CancellationToken ct)

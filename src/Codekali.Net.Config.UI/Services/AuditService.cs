@@ -273,10 +273,6 @@ internal sealed class AuditService(
 
     private static string ExtractEnvironment(string fileName)
     {
-        if (!fileName.StartsWith(ConfigUIConstants.AppsettingsFileName.Prefix, StringComparison.OrdinalIgnoreCase)) return "Unknown";
-        var middle = fileName[ConfigUIConstants.AppsettingsFileName.Prefix.Length..];
-        if (middle.Equals("json", StringComparison.OrdinalIgnoreCase)) return "Base";
-        return middle.EndsWith(ConfigUIConstants.AppsettingsFileName.Extension, StringComparison.OrdinalIgnoreCase)
-            ? middle[..^ConfigUIConstants.AppsettingsFileName.Extension.Length] : middle;
+        return InternalHelpers.ExtractEnvironment(fileName);
     }
 }

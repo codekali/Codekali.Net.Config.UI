@@ -1,5 +1,6 @@
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using Codekali.Net.Config.UI.Services;
 
 namespace Codekali.Net.Config.UI.Extensions;
 
@@ -619,7 +620,7 @@ internal static class JsonCommentPreservingWriter
     }
 
     private static string[] SplitPath(string path)
-        => path.Split(':', StringSplitOptions.RemoveEmptyEntries);
+        => InternalHelpers.SplitPath(path);
     // ── Array operations ──────────────────────────────────────────────────
 
     /// <summary>

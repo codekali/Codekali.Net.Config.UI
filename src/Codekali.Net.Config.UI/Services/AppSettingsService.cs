@@ -358,26 +358,7 @@ internal sealed class AppSettingsService(
     private async Task<(JsonObject? root, string? error)> LoadRootForReadAsync(
         string fileName, CancellationToken ct)
     {
-        string fullPath;
-        try
-        {
-            fullPath = repository.ResolvePath(fileName);
-        }
-        catch (ArgumentException ex)
-        {
-            logger.LogWarning("Rejected read of '{FileName}': {Reason}", fileName, ex.Message);
-            return (null, ex.Message);
-        }
-
-        if (!repository.FileExists(fullPath))
-            return (null, $"File not found: {fileName}");
-
-        var raw = await repository.ReadAllTextAsync(fullPath, ct).ConfigureAwait(false);
-        var root = JsonPatchHelper.ParseObject(raw);
-        if (root is null)
-            return (null, $"'{fileName}' does not contain a valid JSON object.");
-
-        return (root, null);
+        return await InternalHelpers.LoadRootForReadAsync(repository, fileName, ct, logger).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -502,15 +483,6 @@ internal sealed class AppSettingsService(
 
     private static string ExtractEnvironment(string fileName)
     {
-        if (!fileName.StartsWith(ConfigUIConstants.AppsettingsFileName.Prefix, StringComparison.OrdinalIgnoreCase))
-            return "Unknown";
-
-        var middle = fileName[ConfigUIConstants.AppsettingsFileName.Prefix.Length..];
-        if (middle.Equals(ConfigUIConstants.AppsettingsFileName.Extension.TrimStart('.'), StringComparison.OrdinalIgnoreCase))
-            return "Base";
-
-        return middle.EndsWith(ConfigUIConstants.AppsettingsFileName.Extension, StringComparison.OrdinalIgnoreCase)
-            ? middle[..^ConfigUIConstants.AppsettingsFileName.Extension.Length]
-            : middle;
+        return InternalHelpers.ExtractEnvironment(fileName);
     }
 }
