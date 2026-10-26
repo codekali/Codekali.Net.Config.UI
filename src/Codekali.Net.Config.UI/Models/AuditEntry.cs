@@ -19,4 +19,4 @@ public sealed class AuditEntry
 /// stores the member name, but the numeric form is still read for
 /// compatibility with existing logs. <b>Do not reorder these members.</b>
 /// </remarks>
-public enum AuditOperation { Add, Update, Delete, Restore, SaveRaw, AppendArrayItem, RemoveArrayItem }
+public enum AuditOperation { Add, Update, Delete, SaveRaw, AppendArrayItem, RemoveArrayItem }

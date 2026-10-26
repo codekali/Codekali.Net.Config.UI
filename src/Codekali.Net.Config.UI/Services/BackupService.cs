@@ -259,7 +259,7 @@ internal sealed class BackupService(IConfigFileRepository repository,
             var fullBackupPath = ResolveBackupPath(backupPath);
             if (!repository.FileExists(fullBackupPath))
                 return OperationResult.Failure($"Backup not found: {backupPath}");
-            await Task.Run(() => File.Delete(fullBackupPath), ct).ConfigureAwait(false);
+            File.Delete(fullBackupPath);
             logger.LogInformation("Deleted backup: {BackupPath}", backupPath);
             return OperationResult.Success();
         }

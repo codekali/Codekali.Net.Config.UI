@@ -83,11 +83,8 @@ namespace Codekali.Net.Config.UI.Middleware
                 {
                     return true;
                 }
-
-                // Host name, e.g. "localhost".
-                if (string.Equals(candidate, remoteIp.ToString(), StringComparison.OrdinalIgnoreCase))
-                    return true;
             }
+            // Note: hostname matching is not supported — remoteIp is always an IP literal.
 
             return false;
         }

@@ -713,7 +713,7 @@ function getRawEditorContent() {
 function showMonacoFallback() {
    document.getElementById('monaco-editor-container').classList.add('hidden');
    document.getElementById('raw-editor-ta').classList.remove('hidden');
-   toast('Monaco Editor could not load from CDN — using basic editor.', 'warn', 6000);
+   toast('Monaco Editor could not initialize — using basic editor.', 'warn', 6000);
 }
 
 function updateMonacoStatusBadge(loaded) {
@@ -725,7 +725,7 @@ function updateMonacoStatusBadge(loaded) {
       badge.classList.add('monaco-loaded');
    } else {
       badge.textContent = '⚠ Basic editor';
-      badge.title = 'Monaco could not load from CDN';
+      badge.title = 'Monaco could not initialize';
       badge.classList.add('monaco-fallback');
    }
 }
