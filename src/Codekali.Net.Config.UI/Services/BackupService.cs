@@ -252,21 +252,21 @@ internal sealed class BackupService(IConfigFileRepository repository,
     }
 
     /// <inheritdoc/>
-    public async Task<OperationResult> DeleteBackupAsync(string backupPath, CancellationToken ct = default)
+    public Task<OperationResult> DeleteBackupAsync(string backupPath, CancellationToken ct = default)
     {
         try
         {
             var fullBackupPath = ResolveBackupPath(backupPath);
             if (!repository.FileExists(fullBackupPath))
-                return OperationResult.Failure($"Backup not found: {backupPath}");
+                return Task.FromResult<OperationResult>(OperationResult.Failure($"Backup not found: {backupPath}"));
             File.Delete(fullBackupPath);
             logger.LogInformation("Deleted backup: {BackupPath}", backupPath);
-            return OperationResult.Success();
+            return Task.FromResult<OperationResult>(OperationResult.Success());
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Failed to delete backup {BackupPath}", backupPath);
-            return OperationResult.Failure(ex.Message);
+            return Task.FromResult<OperationResult>(OperationResult.Failure(ex.Message));
         }
     }
 
