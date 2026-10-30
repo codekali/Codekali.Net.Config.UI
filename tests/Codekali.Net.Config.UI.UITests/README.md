@@ -8,7 +8,6 @@ End-to-end UI tests using **Playwright** + **xUnit**. Every test spins up a real
 
 - .NET 8 SDK
 - Node.js (for `playwright install` — only needed once)
-- PowerShell 7+ (`pwsh`) — only for the install script
 
 ---
 
@@ -19,8 +18,6 @@ End-to-end UI tests using **Playwright** + **xUnit**. Every test spins up a real
 dotnet build
 
 # 2. Install Playwright's Chromium browser
-pwsh playwright.config.ps1
-# OR directly:
 dotnet build && dotnet run --project . -- install chromium
 ```
 
@@ -105,12 +102,12 @@ Re-run and Chromium opens visually.
 
 | File | What it covers |
 |---|---|
-| `Fixtures/ConfigUITestFixture.cs` | Host lifecycle, Playwright browser + context, temp config directory seeding |
-| `Pages/ConfigUIPage.cs` | **Page Object Model** — all selectors in one place |
-| `Tests/SidebarAndNavigationTests.cs` | Sidebar file list, env pills, no-file state, nav switching, theme toggle |
-| `Tests/CrudOperationTests.cs` | Add key, inline edit (Enter/Escape/blur), delete + confirm modal, search/filter, sensitive masking |
-| `Tests/RawEditorTests.cs` | Tree↔Raw toggle, Monaco status badge, Ctrl+S save, Format, invalid JSON rejection |
-| `Tests/MonacoBundleTests.cs` | Monaco assets served from the app's path prefix, editor boots from the bundled copy, no external CDN request |
+| `ConfigUITestFixture.cs` | Host lifecycle, Playwright browser + context, temp config directory seeding |
+| `ConfigUIPage.cs` | **Page Object Model** — all selectors in one place |
+| `SidebarAndNavigationTests.cs` | Sidebar file list, env pills, no-file state, nav switching, theme toggle |
+| `CrudOperationTests.cs` | Add key, inline edit (Enter/Escape/blur), delete + confirm modal, search/filter, sensitive masking |
+| `RawEditorTests.cs` | Tree↔Raw toggle, Monaco status badge, Ctrl+S save, Format, invalid JSON rejection |
+| `MonacoBundleTests.cs` | Monaco assets served from the app's path prefix, editor boots from the bundled copy, no external CDN request |
 | `Tests/SwapAndDiffTests.cs` | Swap panel key list, copy/move confirm modal, same-source guard; diff table rendering, identical files, reset on nav |
 | `Tests/BackupAndAuditTests.cs` | Sidebar open/close, create backup (default + custom name), diff modal, restore modal, delete backup, audit tab |
 | `Tests/AdvancedFeatureTests.cs` | Array add/append/delete badge, schema banner dismiss, assertion runner, read-only mode, refresh, welcome stats |
@@ -119,9 +116,9 @@ Re-run and Chromium opens visually.
 
 ## Adding tests for a new design
 
-1. **Never hardcode selectors in test files** — add new locators to `Pages/ConfigUIPage.cs`.
-2. Each test calls `fixture.NewPageAsync()` which navigates to `/config-ui` fresh — tests are stateless by design.
-3. Config files are re-seeded per fixture instantiation (once per test run). If a test needs a clean slate mid-run, write to `fixture.ConfigDirectory` directly.
+1. **Never hardcode selectors in test files** — add new locators to `ConfigUIPage.cs`.
+2. Each test calls `fixture.NewPageAsync()` which navigates fresh — tests are stateless by design.
+3. Config files are re-seeded before **every test** via `ResetConfigFiles()`, called inside `NewPageAsync()`. If a test needs a clean slate mid-run, write to `fixture.ConfigDirectory` directly.
 4. Keep assertions specific: prefer `contain("AllowedHosts")` over `not be empty()` — vague assertions pass on broken UIs that still render something.
 
 ---
@@ -138,7 +135,7 @@ Re-run and Chromium opens visually.
   run: dotnet build --configuration Release
 
 - name: Install Playwright browsers
-  run: pwsh tests/Codekali.Net.Config.UI.UITests/playwright.config.ps1
+  run: dotnet run --project tests/Codekali.Net.Config.UI.UITests -- install chromium
 
 - name: Start sample app
   run: dotnet run --project samples/SampleWebApp --urls http://localhost:5100 &

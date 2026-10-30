@@ -72,24 +72,6 @@ builder.Services.AddConfigUI(options =>
 
 Passed via header `X-Config-Token: <token>`.
 
-### Auto Token (Development)
-
-```csharp
-builder.Services.AddConfigUI(o => o.EnableAutoToken = true);
-```
-
-A cryptographically random token is generated on first startup, persisted as a
-**user-level environment variable** (`CONFIGUI_ACCESS_TOKEN`) automatically, and
-reused on every subsequent restart. The token is active immediately — no manual
-steps required.
-
-If the user-level environment variable cannot be written (containers, restricted CI
-environments), the token is active for the current run only and a warning is logged.
-Set `CONFIGUI_ACCESS_TOKEN` manually in those environments for persistence.
-
-Avoid storing the token in `appsettings.json` or `appsettings.Development.json` —
-those files are managed by this library and should never contain secrets.
-
 ### Explicit Token
 
 ```csharp
@@ -214,7 +196,8 @@ Before enabling the Config UI outside development, work through this list:
 | 4 | **Secrets stay masked** | Keep `MaskSensitiveValues = true` (the default). Values whose key name contains `password`, `secret`, `token`, `apikey` or `connectionstring` are masked until explicitly revealed. |
 | 5 | **Read-only where possible** | `ReadOnly = true` rejects every write endpoint with HTTP 403. Use this if developers only need to *inspect* configuration. |
 | 6 | **Watch the startup log** | Enabling the UI for `Production` logs a prominent `SECURITY WARNING` at startup. If you also see a second warning about no token and no policy, the UI is unauthenticated. |
-| 7 | **Keep the audit trail** | Set `EnableAuditLogging = true` so every change is recorded in the per-file `.audit.json` log. |
+| 7 | **Masking is tree-view-only** | Sensitive values are masked in the tree view (`GET /api/files/{file}/entries`). However, the raw JSON editor always displays the complete file including secrets (`GET /api/files/{file}/raw` and Monaco editor). Masking does not prevent secret exposure through the raw editor. |
+| 8 | **Keep the audit trail** | Set `EnableAuditLogging = true` so every change is recorded in the per-file `.audit.json` log. |
 
 > ⚠️ Enabling the Config UI in `Production` exposes your application's configuration over HTTP. Treat it as a privileged endpoint.
 
@@ -236,19 +219,52 @@ When the list is set, a request from an address that is not on it receives **404
 
 ### Log redaction
 
-The access token is sent in the `X-Config-Token` **header**, never in the query string, so it does not appear in standard request URLs or IIS logs. Query-string token support was removed in v1.3 and is not coming back.
+The access token is sent in the `X-Config-Token` **header**, never in the query string, so it
+does not appear in standard request URLs or IIS logs. Query-string token support was removed
+in v1.3 and is not coming back.
 
-If your logging pipeline captures request headers, configure it to omit `X-Config-Token`:
+If your logging pipeline captures request headers, configure it to omit `X-Config-Token`
+so the token is never persisted in log files:
 
 ```json
 {
   "Logging": {
     "LogLevel": {
       "Microsoft.AspNetCore.HttpLogging": "Warning"
+    },
+    "Console": {
+      "FormatterName": null,
+      "FormatterOptions": {
+        "TimestampFormat": "yyyy-MM-dd HH:mm:ss.fff "
+      }
     }
   }
 }
 ```
+
+**Important on shared machines:** the user-level env var (`CONFIGUI_ACCESS_TOKEN`) set by
+`EnableAutoToken` applies to every later process run by that user account — including
+other people on a shared machine, and a reused CI agent across jobs. On shared machines,
+prefer setting `CONFIGUI_ACCESS_TOKEN` as a CI-secret or per-session variable instead of
+relying on the auto-generated user-level value.
+
+### Auto Token (Development)
+
+```csharp
+builder.Services.AddConfigUI(o => o.EnableAutoToken = true);
+```
+
+A cryptographically random token is generated on first startup, persisted as a
+**user-level environment variable** (`CONFIGUI_ACCESS_TOKEN`) automatically, and
+reused on every subsequent restart. The token is active immediately — no manual
+steps required.
+
+If the user-level environment variable cannot be written (containers, restricted CI
+environments), the token is active for the current run only and a warning is logged.
+Set `CONFIGUI_ACCESS_TOKEN` manually in those environments for persistence.
+
+Avoid storing the token in `appsettings.json` or `appsettings.Development.json` —
+those files are managed by this library and should never contain secrets.
 
 ### Write safety
 
@@ -340,6 +356,8 @@ Because the writer never re-emits the document, the result is that a file contai
 `net8.0`
 
 **Minimum host requirements:** a host that can run ASP.NET Core 8.0 or later. The package depends on `System.Text.Json` 8.0.5 or later and `Microsoft.Extensions.*` 8.0.0 or later (both are declared as package dependencies and resolved automatically).
+
+**Note:** Dropping `netstandard2.1` support is a breaking change for consumers using that target. The library now ships as a single-target `net8.0` package; consumers on older frameworks must add a reference to the appropriate runtime package.
 
 ---
 

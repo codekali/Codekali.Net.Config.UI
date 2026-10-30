@@ -16,7 +16,7 @@ app.UseConfigUI();
 // → https://localhost:{PORT}/config-ui
 ```
 
-Full configuration options and usage examples: see the [NuGet README](./README.md).
+Full configuration options and usage examples: see the [NuGet README](src/Codekali.Net.Config.UI/docs/README.md).
 
 ---
 
@@ -24,17 +24,18 @@ Full configuration options and usage examples: see the [NuGet README](./README.m
 
 ```
 src/Codekali.Net.Config.UI/
-├── Middleware/     ConfigUIMiddleware.cs, ConfigUIApiHandler.cs, ConfigUIStaticHandler.cs
+├── Middleware/     ConfigUIMiddleware.cs, ConfigUIApiHandler.cs,
+│                   ConfigUIStaticHandler.cs, ConfigUIMiddlewareHelpers.cs
 ├── Services/       AppSettingsService, BackupService, EnvironmentSwapService,
 │                   AuditService, SchemaValidationService, AssertionRunnerService,
-│                   ConfigFileRepository, JsonHelper
+│                   ConfigFileRepository, JsonPatchHelper, InternalHelpers
 ├── Interfaces/     IAppSettingsService, IBackupService, IEnvironmentSwapService,
 │                   IConfigFileRepository, IAuditService, ISchemaValidationService,
 │                   IAssertionRunnerService, IConfigurationTest
 ├── Models/         ConfigEntry, AppSettingsFile, SwapRequest, OperationResult,
 │                   ConfigUIOptions, DiffResult, AuditEntry, SchemaViolation, AssertionResult
 ├── Extensions/     ServiceCollectionExtensions (AddConfigUI / UseConfigUI),
-│                   JsonCommentPreservingWriter, LaunchSettingsTokenWriter
+│                   JsonCommentPreservingWriter
 └── UI/wwwroot/     index.html, NetConfigUI.js, NetConfigUI.css (embedded SPA)
                    vs/ — bundled Monaco Editor 0.47 (loader, core, codicon font,
                         JSON worker, and the two localisation bundles)
@@ -111,7 +112,7 @@ dotnet pack -c Release
 
 ## Roadmap
 
-See [`Codekali_Net_Config_UI-3-Roadmap.docx`](./docs/) for the full v1.1–v3.0 feature roadmap including the planned global CLI tool (`dotnet tool install -g codekali-config`).
+See [`Codekali_Net_Config_UI-3-Roadmap.docx`](../Codekali.Net.Config.UI-3-Roadmap.docx) for the full v1.1–v3.0 feature roadmap including the planned global CLI tool (`dotnet tool install -g codekali-config`).
 
 ---
 
