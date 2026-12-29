@@ -47,13 +47,6 @@ internal sealed class AuditService(
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim>
         _locks = new();
 
-    /// <summary>
-    /// The date stamp of the currently active audit log, keyed by log path.
-    /// When the day changes, the existing log is archived to
-    /// <c>{name}.audit.{yyyy-MM-dd}.jsonl</c> — one JSON object per line — and
-    /// the active log starts empty.
-    /// </summary>
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _logDates = new();
 
     public async Task RecordAsync(string fileName, AuditOperation operation,
         string keyPath, string? oldValue, string? newValue, CancellationToken ct = default)
@@ -79,38 +72,23 @@ internal sealed class AuditService(
         await sem.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            List<AuditEntry> entries = [];
-            if (repository.FileExists(auditPath))
-            {
-                var raw = await repository.ReadAllTextAsync(auditPath, ct).ConfigureAwait(false);
-                try { entries = JsonSerializer.Deserialize<List<AuditEntry>>(raw, _opts) ?? []; }
-                catch { /* corrupt file — start fresh */ }
-            }
-
-            // Rotate before the new entry is added, so the archive contains only
-            // the entries from the previous day. When a rotation happens the
-            // active log starts empty — the archived entries are not carried over.
-            if (RotateIfDayChanged(auditPath, entries))
-                entries.Clear();
-
-            entries.Insert(0, entry); // newest first
-
-            // Trim the log so it cannot grow without bound. The newest entries are
-            // kept — the oldest are dropped first.
-            var max = options.MaxAuditLogEntries;
-            if (max > 0 && entries.Count > max)
-            {
-                var removed = entries.Count - max;
-                entries.RemoveRange(max, removed);
-                logger.LogDebug(
-                    "Trimmed {Count} old audit entries for {File} (max {Max}).",
-                    removed, fileName, max);
-            }
-
             try
             {
-                await repository.WriteAllTextAsync(auditPath,
-                    JsonSerializer.Serialize(entries, _opts), ct).ConfigureAwait(false);
+                var entries = PrependAsync(auditPath, entry, ct);
+                if (repository is ConfigFileRepository files)
+                    await files.WriteJsonArrayAsync(auditPath, entries, _opts, ct).ConfigureAwait(false);
+                else
+                {
+                    // Preserve the string-only contract of third-party repositories.
+                    using var buffer = new MemoryStream();
+                    await JsonSerializer.SerializeAsync(buffer, entries, _opts, ct).ConfigureAwait(false);
+                    await repository.WriteAllTextAsync(auditPath,
+                        System.Text.Encoding.UTF8.GetString(buffer.ToArray()), ct).ConfigureAwait(false);
+                }
+            }
+            catch (JsonException ex)
+            {
+                logger.LogWarning(ex, "Invalid audit log for {FileName}. The original file was preserved.", fileName);
             }
             catch (TimeoutException ex)
             {
@@ -127,6 +105,37 @@ internal sealed class AuditService(
             }
         }
         finally { sem.Release(); }
+    }
+
+    // Stream directly from the previous snapshot into the atomic replacement.
+    // Only a day change requires materialising the old log for archive recovery.
+    private async IAsyncEnumerable<AuditEntry> PrependAsync(string path, AuditEntry entry,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        yield return entry;
+        if (!repository.FileExists(path)) yield break;
+
+        await using Stream input = repository is ConfigFileRepository
+            ? new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete,
+                16384, FileOptions.Asynchronous | FileOptions.SequentialScan)
+            : new MemoryStream(System.Text.Encoding.UTF8.GetBytes(
+                await repository.ReadAllTextAsync(path, ct).ConfigureAwait(false)));
+
+        var count = 1;
+        var max = options.MaxAuditLogEntries;
+        List<AuditEntry>? previous = null;
+        await foreach (var item in JsonSerializer.DeserializeAsyncEnumerable<AuditEntry>(input, _opts, ct).ConfigureAwait(false))
+        {
+            if (item is null) continue;
+            if (count == 1 && item.Timestamp.UtcDateTime.Date != entry.Timestamp.UtcDateTime.Date)
+                previous ??= [];
+            if (previous is not null) previous.Add(item);
+            else if (max == 0 || count < max) yield return item;
+            count++;
+        }
+        if (previous is null || RotateIfDayChanged(path, previous)) yield break;
+        foreach (var item in max == 0 ? previous : previous.Take(max - 1))
+            yield return item;
     }
 
     /// <summary>
@@ -154,7 +163,6 @@ internal sealed class AuditService(
             if (previousDate is not null && previousDate == today)
                 return false;   // same day — nothing to rotate
 
-            _logDates[auditPath] = today;
 
             // Nothing accumulated under the previous day — nothing to archive.
             if (previousDate is null || previousEntries.Count == 0) return false;
@@ -171,9 +179,9 @@ internal sealed class AuditService(
 
             if (File.Exists(archivePath))
             {
-                var existing = File.ReadAllLines(archivePath)
+                var existing = File.ReadLines(archivePath)
                     .Where(l => !string.IsNullOrWhiteSpace(l))
-                    .ToList();
+                    .ToHashSet(StringComparer.Ordinal);
 
                 // Only append entries that are not already archived, so a
                 // repeated rotation does not duplicate them.

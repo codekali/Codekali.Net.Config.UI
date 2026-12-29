@@ -14,52 +14,34 @@ End-to-end UI tests using **Playwright** + **xUnit**. Every test spins up a real
 ## One-time setup
 
 ```bash
-# 1. Build the test project
-dotnet build
+# From the repository root, build the sample and browser tests together
+dotnet build Codekali.Net.Config.UI.sln
 
 # 2. Install Playwright's Chromium browser
-dotnet build && dotnet run --project . -- install chromium
+pwsh tests/Codekali.Net.Config.UI.UITests/bin/Debug/net8.0/playwright.ps1 install chromium
+cd tests/Codekali.Net.Config.UI.UITests
 ```
 
 ---
 
 ## Running tests
 
-### Against a running instance (recommended for CI)
+### Against a running instance
 
-Point the tests at your already-running sample app:
-
-```bash
-CONFIGUI_TEST_URL=http://localhost:5100 dotnet test
-```
-
-If the instance mounts the Config UI at a path other than the default
-`/config-ui` (the sample app uses `/configuration`), set
-`CONFIGUI_TEST_PATH_PREFIX`:
+Use a dedicated throwaway directory. Tests overwrite the seeded appsettings files and clear backups and audit logs there. The host and tests must share this directory. The fixture leaves an explicitly supplied directory in place.
 
 ```bash
-CONFIGUI_TEST_URL=http://localhost:5100 \
-CONFIGUI_TEST_PATH_PREFIX=/configuration \
-dotnet test
-```
-
-The tests always work on a throwaway config directory, so they never modify
-your application's own `appsettings.json` files. When you run against an
-already-running instance, point that instance at the same directory with
-`CONFIGUI_CONFIG_DIRECTORY` and tell the tests about it with
-`CONFIGUI_TEST_CONFIG_DIRECTORY`:
-
-```bash
-# terminal 1 — the app under test
+# From the repository root in terminal 1
 CONFIGUI_CONFIG_DIRECTORY=/tmp/configui-shared \
-dotnet run --project samples/SampleWebApp
+dotnet run --project samples/SampleWebApp --urls http://localhost:5100
 
-# terminal 2 — the tests
+# From the browser test project in terminal 2
 CONFIGUI_TEST_URL=http://localhost:5100 \
-CONFIGUI_TEST_PATH_PREFIX=/configuration \
 CONFIGUI_TEST_CONFIG_DIRECTORY=/tmp/configui-shared \
 dotnet test
 ```
+
+Set `CONFIGUI_TEST_PATH_PREFIX` for custom paths. The sample uses `/config-ui`.
 
 ### Letting the tests start the host themselves (local dev)
 
@@ -73,6 +55,7 @@ dotnet test
 
 ```bash
 CONFIGUI_TEST_URL=http://localhost:5100 \
+CONFIGUI_TEST_CONFIG_DIRECTORY=/tmp/configui-shared \
 CONFIGUI_ACCESS_TOKEN=your-secret-token \
 dotnet test
 ```
@@ -132,26 +115,13 @@ Re-run and Chromium opens visually.
     dotnet-version: '8.0.x'
 
 - name: Build
-  run: dotnet build --configuration Release
+  run: dotnet build Codekali.Net.Config.UI.sln --configuration Release
 
 - name: Install Playwright browsers
-  run: dotnet run --project tests/Codekali.Net.Config.UI.UITests -- install chromium
-
-- name: Start sample app
-  run: dotnet run --project samples/SampleWebApp --urls http://localhost:5100 &
-  env:
-    ASPNETCORE_ENVIRONMENT: Development
-    CONFIGUI_CONFIG_DIRECTORY: /tmp/uitest-configs
-
-- name: Seed test config files
-  run: |
-    mkdir -p /tmp/uitest-configs
-    # copy seeded JSON from fixtures or echo inline
+  run: pwsh tests/Codekali.Net.Config.UI.UITests/bin/Release/net8.0/playwright.ps1 install chromium
 
 - name: Run UI tests
-  run: dotnet test tests/Codekali.Net.Config.UI.UITests --logger "trx;LogFileName=results.trx"
-  env:
-    CONFIGUI_TEST_URL: http://localhost:5100
+  run: dotnet test tests/Codekali.Net.Config.UI.UITests -c Release --no-build --logger "trx;LogFileName=results.trx"
 
 - name: Upload test results
   if: always()

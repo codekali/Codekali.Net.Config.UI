@@ -50,10 +50,8 @@ internal sealed class SchemaValidationService : ISchemaValidationService
     // Lazily loaded and cached schema — null until first access.
     private string? _schemaJson;
     private JsonObject? _schemaRoot;
-    private bool _loaded;
-
-    // Keys explicitly suppressed via the "// schema-ignore" comment.
-    private HashSet<string> _suppressedKeys = new(StringComparer.OrdinalIgnoreCase);
+    private volatile bool _loaded;
+    private readonly SemaphoreSlim _loadGate = new(1, 1);
 
     public SchemaValidationService(ConfigUIOptions options, ILogger<SchemaValidationService> logger)
     {
@@ -67,7 +65,25 @@ internal sealed class SchemaValidationService : ISchemaValidationService
 
     public string? GetSchemaJson()
     {
-        EnsureLoaded();
+        // Retain the synchronous API for existing callers.
+        if (_loaded) return _schemaJson;
+        _loadGate.Wait();
+        try
+        {
+            if (!_loaded)
+            {
+                var path = ResolveSchemaPath();
+                ParseSchema(path is null ? _options.SchemaJson : File.ReadAllText(path));
+                _loaded = true;
+            }
+        }
+        finally { _loadGate.Release(); }
+        return _schemaJson;
+    }
+
+    public async Task<string?> GetSchemaJsonAsync(CancellationToken ct = default)
+    {
+        await EnsureLoadedAsync(ct).ConfigureAwait(false);
         return _schemaJson;
     }
 
@@ -84,10 +100,10 @@ internal sealed class SchemaValidationService : ISchemaValidationService
             return [new SchemaViolation { KeyPath = "$", Message = "Document is not a valid JSON object.", Keyword = "type", Severity = "error" }];
 
         // Collect the keys the developer marked with "// schema-ignore".
-        _suppressedKeys = CollectSuppressedKeys(rawJson);
+        var suppressed = CollectSuppressedKeys(rawJson);
 
         var violations = new List<SchemaViolation>();
-        ValidateObject(doc, _schemaRoot, "$", violations);
+        ValidateObject(doc, _schemaRoot, "$", violations, suppressed);
         return violations;
     }
 
@@ -177,17 +193,17 @@ internal sealed class SchemaValidationService : ISchemaValidationService
     /// Returns true when the given key path has been suppressed by a
     /// <c>// schema-ignore</c> comment.
     /// </summary>
-    private bool IsSuppressed(string path)
+    private static bool IsSuppressed(string path, HashSet<string> suppressed)
     {
-        if (_suppressedKeys.Count == 0) return false;
-        if (_suppressedKeys.Contains(path)) return true;
+        if (suppressed.Count == 0) return false;
+        if (suppressed.Contains(path)) return true;
 
         // A marker on a parent object suppresses everything beneath it.
         var index = path.LastIndexOf(':');
         while (index > 0)
         {
             var parent = path[..index];
-            if (_suppressedKeys.Contains(parent)) return true;
+            if (suppressed.Contains(parent)) return true;
             index = parent.LastIndexOf(':');
         }
 
@@ -196,32 +212,35 @@ internal sealed class SchemaValidationService : ISchemaValidationService
 
     // ── Schema loading ────────────────────────────────────────────────────
 
-    private void EnsureLoaded() => EnsureLoadedAsync(CancellationToken.None).GetAwaiter().GetResult();
-
     private async Task EnsureLoadedAsync(CancellationToken ct)
     {
         if (_loaded) return;
-        _loaded = true;
-
-        // Inline JSON takes precedence over file path.
-        if (!string.IsNullOrWhiteSpace(_options.SchemaJson))
+        await _loadGate.WaitAsync(ct).ConfigureAwait(false);
+        try
         {
-            _schemaJson = _options.SchemaJson;
+            if (_loaded) return;
+            var path = ResolveSchemaPath();
+            ParseSchema(path is null ? _options.SchemaJson
+                : await File.ReadAllTextAsync(path, ct).ConfigureAwait(false));
+            _loaded = true;
         }
-        else if (!string.IsNullOrWhiteSpace(_options.SchemaPath))
-        {
-            var resolved = Path.IsPathRooted(_options.SchemaPath)
-                ? _options.SchemaPath
-                : Path.Combine(_options.ConfigDirectory ?? Directory.GetCurrentDirectory(), _options.SchemaPath);
+        finally { _loadGate.Release(); }
+    }
 
-            if (!File.Exists(resolved))
-            {
-                _logger.LogWarning("[ConfigUI Schema] Schema file not found: {Path}", resolved);
-                return;
-            }
-            _schemaJson = await File.ReadAllTextAsync(resolved, ct).ConfigureAwait(false);
-        }
+    private string? ResolveSchemaPath()
+    {
+        if (!string.IsNullOrWhiteSpace(_options.SchemaJson) ||
+            string.IsNullOrWhiteSpace(_options.SchemaPath)) return null;
 
+        var path = Path.Combine(_options.ConfigDirectory ?? Directory.GetCurrentDirectory(), _options.SchemaPath);
+        if (File.Exists(path)) return path;
+        _logger.LogWarning("[ConfigUI Schema] Schema file not found: {Path}", path);
+        return null;
+    }
+
+    private void ParseSchema(string? json)
+    {
+        _schemaJson = json;
         if (string.IsNullOrWhiteSpace(_schemaJson)) return;
 
         try
@@ -240,7 +259,7 @@ internal sealed class SchemaValidationService : ISchemaValidationService
     // ── Validation walker ─────────────────────────────────────────────────
 
     private void ValidateObject(
-        JsonObject doc, JsonObject schema, string path, List<SchemaViolation> violations)
+        JsonObject doc, JsonObject schema, string path, List<SchemaViolation> violations, HashSet<string> suppressed)
     {
         // ── required ──────────────────────────────────────────────────────
         if (schema["required"] is JsonArray required)
@@ -250,7 +269,7 @@ internal sealed class SchemaValidationService : ISchemaValidationService
                 var key = item?.GetValue<string>();
                 if (key is null) continue;
                 var requiredPath = path == "$" ? key : $"{path}:{key}";
-                if (IsSuppressed(requiredPath)) continue;
+                if (IsSuppressed(requiredPath, suppressed)) continue;
                 if (!doc.ContainsKey(key))
                     violations.Add(new SchemaViolation
                     {
@@ -271,12 +290,12 @@ internal sealed class SchemaValidationService : ISchemaValidationService
                 var childPath = path == "$" ? key : $"{path}:{key}";
 
                 // A "// schema-ignore" marker exempts this key (and its subtree).
-                if (IsSuppressed(childPath)) continue;
+                if (IsSuppressed(childPath, suppressed)) continue;
 
                 if (!doc.TryGetPropertyValue(key, out var value) || value is null)
                     continue; // missing optional — required check above handles it
 
-                ValidateNode(value, propObj, childPath, violations);
+                ValidateNode(value, propObj, childPath, violations, suppressed);
             }
         }
 
@@ -302,7 +321,7 @@ internal sealed class SchemaValidationService : ISchemaValidationService
     }
 
     private void ValidateNode(
-        JsonNode node, JsonObject schema, string path, List<SchemaViolation> violations)
+        JsonNode node, JsonObject schema, string path, List<SchemaViolation> violations, HashSet<string> suppressed)
     {
         // ── type ──────────────────────────────────────────────────────────
         if (schema["type"] is JsonValue typeVal && typeVal.TryGetValue<string>(out var expectedType))
@@ -324,11 +343,11 @@ internal sealed class SchemaValidationService : ISchemaValidationService
         switch (node)
         {
             case JsonObject obj:
-                ValidateObject(obj, schema, path, violations);
+                ValidateObject(obj, schema, path, violations, suppressed);
                 break;
 
             case JsonArray arr:
-                ValidateArray(arr, schema, path, violations);
+                ValidateArray(arr, schema, path, violations, suppressed);
                 break;
 
             case JsonValue val:
@@ -393,7 +412,7 @@ internal sealed class SchemaValidationService : ISchemaValidationService
     }
 
     private void ValidateArray(
-        JsonArray arr, JsonObject schema, string path, List<SchemaViolation> violations)
+        JsonArray arr, JsonObject schema, string path, List<SchemaViolation> violations, HashSet<string> suppressed)
     {
         if (schema["minItems"] is JsonValue minVal && minVal.TryGetValue<int>(out var min) && arr.Count < min)
             violations.Add(new SchemaViolation { KeyPath = path, Message = $"Array must have at least {min} item(s).", Keyword = "minItems", Severity = "error" });
@@ -406,7 +425,7 @@ internal sealed class SchemaValidationService : ISchemaValidationService
             for (int i = 0; i < arr.Count; i++)
             {
                 if (arr[i] is not null)
-                    ValidateNode(arr[i]!, itemSchema, $"{path}:{i}", violations);
+                    ValidateNode(arr[i]!, itemSchema, $"{path}:{i}", violations, suppressed);
             }
         }
     }

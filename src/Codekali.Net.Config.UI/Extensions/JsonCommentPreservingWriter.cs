@@ -197,15 +197,19 @@ internal static class JsonCommentPreservingWriter
     /// </summary>
     private static int LineStart(string source, int line)
     {
-        int current = 1;
-        int i = 0;
-        while (i < source.Length && current < line)
+        if (line <= 1) return 0;
+        var offsets = LineOffsets.GetValue(source, static text =>
         {
-            if (source[i] == '\n') current++;
-            i++;
-        }
-        return i;
+            var starts = new List<int> { 0 };
+            for (var i = text.IndexOf('\n'); i >= 0; i = text.IndexOf('\n', i + 1))
+                starts.Add(i + 1);
+            return starts.ToArray();
+        });
+        return line <= offsets.Length ? offsets[line - 1] : source.Length;
     }
+
+    // Weak keys keep offsets only while the immutable source is still in use.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<string, int[]> LineOffsets = new();
 
     // ── ADD: insert a new property line ───────────────────────────────────
 
@@ -358,13 +362,7 @@ internal static class JsonCommentPreservingWriter
     /// </summary>
     private static int LineColToOffset(string source, int line, int col)
     {
-        int currentLine = 1;
-        int i = 0;
-        while (i < source.Length && currentLine < line)
-        {
-            if (source[i] == '\n') currentLine++;
-            i++;
-        }
+        int i = LineStart(source, line);
         // col is 1-based; subtract 1 for the 0-based offset.
         return Math.Min(i + col - 1, source.Length);
     }

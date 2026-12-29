@@ -48,6 +48,7 @@ public static class ServiceCollectionExtensions
                 options.ConfigDirectory = envConfigDir;
         }
 
+        if (options.EnableAntiforgery) services.AddAntiforgery();
         services.AddSingleton(options);
 
         services.AddSingleton<IConfigFileRepository, ConfigFileRepository>();
@@ -78,9 +79,9 @@ public static class ServiceCollectionExtensions
 
     /// <summary>Adds the Config UI middleware to the ASP.NET Core request pipeline.</summary>
     /// <remarks>
-    /// Placing `UseConfigUI()` after `UseAuthorization()` will result in `401 Unauthorized`
-    /// responses if your app has a default authorization policy, or unexpected behavior if
-    /// your app uses authentication middleware that rejects unauthenticated requests.
+    /// When using AuthorizationPolicy, call UseAuthentication first so the current
+    /// principal is available. Place UseConfigUI before a fallback authorization
+    /// policy if Config UI should apply its own access rules.
     /// </remarks>
     public static IApplicationBuilder UseConfigUI(this IApplicationBuilder app)
     {
@@ -91,6 +92,13 @@ public static class ServiceCollectionExtensions
             .CreateLogger(nameof(ServiceCollectionExtensions));
 
         WarnIfProductionEnabled(options, logger);
+        if (options.ValidateMiddlewareOrder)
+        {
+            if (!string.IsNullOrWhiteSpace(options.AuthorizationPolicy))
+                logger.LogWarning("[ConfigUI] Verify UseAuthentication runs before UseConfigUI so the configured policy can evaluate the signed-in user.");
+            else
+                logger.LogWarning("[ConfigUI] Check whether a host fallback authorization policy runs before UseConfigUI and blocks the UI.");
+        }
 
         if (options.EnableAutoToken)
             ResolveAutoToken(app, options);
@@ -109,12 +117,13 @@ public static class ServiceCollectionExtensions
     /// </summary>
     private static void WarnIfProductionEnabled(ConfigUIOptions options, ILogger logger)
     {
-        if (!options.AllowedEnvironments.Contains("Production", StringComparer.OrdinalIgnoreCase))
+        if (!options.AllowedEnvironments.Contains(EnvironmentNames.Production, StringComparer.OrdinalIgnoreCase)
+            && !options.AllowedEnvironments.Contains("*"))
             return;
 
         logger.LogWarning(
             "[ConfigUI] SECURITY WARNING — the Config UI is enabled for the 'Production' " +
-            "environment (AllowedEnvironments includes \"Production\"). This exposes your " +
+            "environment. This exposes your " +
             "application configuration over HTTP. Ensure AccessToken or AuthorizationPolicy " +
             "is set, and that AllowedHosts restricts access to trusted networks.");
 

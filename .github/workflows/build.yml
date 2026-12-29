@@ -33,10 +33,10 @@ jobs:
             8.0.x
 
       - name: Restore dependencies
-        run: dotnet restore
+        run: dotnet restore Codekali.Net.Config.UI.sln
 
-      - name: Build library
-        run: dotnet build src/Codekali.Net.Config.UI/Codekali.Net.Config.UI.csproj --configuration Release --no-restore
+      - name: Build solution
+        run: dotnet build Codekali.Net.Config.UI.sln --configuration Release --no-restore
 
       - name: Run unit tests
         run: dotnet test tests/Codekali.Net.Config.UI.Tests/Codekali.Net.Config.UI.Tests.csproj --configuration Release --no-build --logger "trx;LogFileName=results.trx" --results-directory ./TestResults

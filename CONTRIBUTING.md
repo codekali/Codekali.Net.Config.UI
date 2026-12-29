@@ -1,70 +1,31 @@
 # Codekali.Net.Config.UI
 
-> Browser-based configuration management UI for ASP.NET Core. Edit `appsettings.json` files across environments with a visual tree editor, Monaco code editor, JSON schema validation, configuration test runner, and a comprehensive audit trail.
+See [Getting started](README.md) and the [folder guide](folder-guide.md) before making changes.
 
----
+## Making changes
 
-## Quick Start
-
-```bash
-dotnet add package Codekali.Net.Config.UI
-```
-
-```csharp
-builder.Services.AddConfigUI();
-app.UseConfigUI();
-// → https://localhost:{PORT}/config-ui
-```
-
-Full configuration options and usage examples: see the [NuGet README](src/Codekali.Net.Config.UI/docs/README.md).
-
----
-
-## Repository Structure
-
-```
-src/Codekali.Net.Config.UI/
-├── Middleware/     ConfigUIMiddleware.cs, ConfigUIApiHandler.cs,
-│                   ConfigUIStaticHandler.cs, ConfigUIMiddlewareHelpers.cs
-├── Services/       AppSettingsService, BackupService, EnvironmentSwapService,
-│                   AuditService, SchemaValidationService, AssertionRunnerService,
-│                   ConfigFileRepository, JsonPatchHelper, InternalHelpers
-├── Interfaces/     IAppSettingsService, IBackupService, IEnvironmentSwapService,
-│                   IConfigFileRepository, IAuditService, ISchemaValidationService,
-│                   IAssertionRunnerService, IConfigurationTest
-├── Models/         ConfigEntry, AppSettingsFile, SwapRequest, OperationResult,
-│                   ConfigUIOptions, DiffResult, AuditEntry, SchemaViolation, AssertionResult
-├── Extensions/     ServiceCollectionExtensions (AddConfigUI / UseConfigUI),
-│                   JsonCommentPreservingWriter
-└── UI/wwwroot/     index.html, NetConfigUI.js, NetConfigUI.css (embedded SPA)
-                   vs/ — bundled Monaco Editor 0.47 (loader, core, codicon font,
-                        JSON worker, and the two localisation bundles)
-
-samples/SampleWebApp/   Reference application
-tests/                  Unit & integration tests (xUnit, Moq, FluentAssertions)
-```
-
----
+- Add behavior to the relevant service and route HTTP requests through the corresponding feature handler. Keep status codes and payload shapes stable.
+- Exercise API changes in the unit suite. Cover visible interaction changes in the Chromium suite. Use a disposable config directory.
+- Edit the source HTML, CSS and JavaScript. Release builds regenerate minified assets. Leave bundled Monaco files untouched unless updating the editor itself.
+- Keep the package guide and sample in sync with public options. Do not commit credentials, configuration backups or local package outputs.
 
 ## Development
 
 ```bash
 # Build (Debug)
-dotnet build
+dotnet build Codekali.Net.Config.UI.sln
 
 # Build Release (triggers asset minification)
-dotnet build -c Release
+dotnet build Codekali.Net.Config.UI.sln -c Release
 
 # Run tests
-dotnet test
+dotnet test tests/Codekali.Net.Config.UI.Tests -c Release --no-build
 
 # Run sample app
-cd samples/SampleWebApp
-dotnet run
-# → https://localhost:5001/config-ui
+dotnet run --project samples/SampleWebApp --urls http://localhost:5100
 
 # Pack NuGet
-dotnet pack -c Release
+dotnet pack src/Codekali.Net.Config.UI -c Release --no-build -o nupkg
 ```
 
 > Asset minification (HTML, CSS, JS) runs automatically as part of the Release build via inline MSBuild tasks defined in the `.csproj`. No external toolchain required.
@@ -87,7 +48,11 @@ dotnet pack -c Release
 
 ## Version History
 
-### v1.3.1 (Latest)
+### v1.4.3
+
+See the [1.4.x release checklist](REVIEW_AND_RELEASE_PLAN.md) for changes and local verification.
+
+### v1.3.1
 - Bug fixes and stability improvements for schema validation and assertion runner
 
 ### v1.3.0
@@ -110,10 +75,6 @@ dotnet pack -c Release
 
 ---
 
-## Roadmap
+## Further reading
 
-See [`Codekali_Net_Config_UI-3-Roadmap.docx`](../Codekali.Net.Config.UI-3-Roadmap.docx) for the full v1.1–v3.0 feature roadmap including the planned global CLI tool (`dotnet tool install -g codekali-config`).
-
----
-
-Made with ❤️ by [Codekali](https://github.com/Codekali) · MIT License
+[Browser test setup](tests/Codekali.Net.Config.UI.UITests/README.md) · [Package guide](src/Codekali.Net.Config.UI/docs/README.md)

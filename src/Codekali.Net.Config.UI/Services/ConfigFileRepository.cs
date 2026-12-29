@@ -66,7 +66,19 @@ internal sealed class ConfigFileRepository(ConfigUIOptions options, ILogger<Conf
     }
 
     /// <inheritdoc/>
-    public async Task WriteAllTextAsync(string fullPath, string content, CancellationToken ct = default)
+    public Task WriteAllTextAsync(string fullPath, string content, CancellationToken ct = default) =>
+        WriteAtomicAsync(fullPath, path => File.WriteAllTextAsync(path, content, ct), ct);
+
+    internal Task WriteJsonArrayAsync<T>(string fullPath, IAsyncEnumerable<T> entries,
+        System.Text.Json.JsonSerializerOptions settings, CancellationToken ct) =>
+        WriteAtomicAsync(fullPath, async path =>
+        {
+            await using var stream = new FileStream(path, FileMode.Create, FileAccess.Write,
+                FileShare.None, 16384, FileOptions.Asynchronous);
+            await System.Text.Json.JsonSerializer.SerializeAsync(stream, entries, settings, ct).ConfigureAwait(false);
+        }, ct);
+
+    private async Task WriteAtomicAsync(string fullPath, Func<string, Task> write, CancellationToken ct)
     {
         logger.LogDebug("Writing file: {Path}", fullPath);
 
@@ -84,7 +96,7 @@ internal sealed class ConfigFileRepository(ConfigUIOptions options, ILogger<Conf
 
         try
         {
-            await WriteAllTextAtomicAsync(fullPath, content, ct).ConfigureAwait(false);
+            await ReplaceFromTempAsync(fullPath, write).ConfigureAwait(false);
         }
         finally
         {
@@ -97,7 +109,7 @@ internal sealed class ConfigFileRepository(ConfigUIOptions options, ILogger<Conf
     /// over the target path. The move is atomic on Windows and POSIX filesystems, so a
     /// crash mid-write can never leave a partially-written configuration file behind.
     /// </summary>
-    private async Task WriteAllTextAtomicAsync(string fullPath, string content, CancellationToken ct)
+    private static async Task ReplaceFromTempAsync(string fullPath, Func<string, Task> write)
     {
         var directory = Path.GetDirectoryName(fullPath);
         if (!string.IsNullOrEmpty(directory))
@@ -107,7 +119,7 @@ internal sealed class ConfigFileRepository(ConfigUIOptions options, ILogger<Conf
 
         try
         {
-            await File.WriteAllTextAsync(tempPath, content, ct).ConfigureAwait(false);
+            await write(tempPath).ConfigureAwait(false);
 
             // Move the temporary file over the target. The overwrite overload of
             // File.Move is atomic on both Windows and POSIX. The fallback covers

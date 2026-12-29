@@ -8,6 +8,51 @@ namespace Codekali.Net.Config.UI.UITests;
 public sealed class SidebarAndNavigationTests(ConfigUITestFixture fixture)
 {
     [Fact]
+    public async Task KeyboardTree_UpdatesBreadcrumbAndRestoresParentFocus()
+    {
+        var page = await fixture.NewPageAsync();
+        await new ConfigUIPage(page).SelectFileAsync("appsettings.json");
+        var parent = page.Locator("[role=treeitem][data-path='Logging']");
+        await parent.FocusAsync();
+        await page.Keyboard.PressAsync("ArrowRight");
+        await page.Keyboard.PressAsync("ArrowRight");
+        await page.Locator("[data-path='Logging:LogLevel']:focus").WaitForAsync();
+        await page.Locator("#key-path button").First.ClickAsync();
+        (await parent.EvaluateAsync<bool>("el => el === document.activeElement")).Should().BeTrue();
+        await page.Keyboard.PressAsync("ArrowLeft");
+        (await parent.GetAttributeAsync("aria-expanded")).Should().Be("false");
+    }
+
+    [Fact]
+    public async Task ThemeAndMode_SurviveReload()
+    {
+        var page = await fixture.NewPageAsync();
+        await new ConfigUIPage(page).SelectFileAsync("appsettings.json");
+        await page.Locator("[aria-label='Toggle theme']").ClickAsync();
+        await page.Locator("#toggle-raw").ClickAsync();
+        await page.ReloadAsync();
+        await page.Locator("#file-list .file-item").First.ClickAsync();
+        await page.Locator("#raw-view").WaitForAsync();
+        (await page.Locator("html").GetAttributeAsync("data-theme")).Should().Be("light");
+    }
+
+    [Fact]
+    public async Task ValidationHintsAndCopyError_AppearInTree()
+    {
+        var page = await fixture.NewPageAsync();
+        await page.RouteAsync("**/validate?*", route => route.FulfillAsync(new()
+        {
+            ContentType = "application/json",
+            Body = """{"success":true,"data":[{"keyPath":"AllowedHosts","message":"Check host","keyword":"type","severity":"error"}]}"""
+        }));
+        await new ConfigUIPage(page).SelectFileAsync("appsettings.json");
+        await page.Locator(".tree-row[title='Check host']").WaitForAsync();
+        await page.EvaluateAsync("() => toast('Save failed', 'error')");
+        await page.Locator(".toast.error[role=alert] button").ClickAsync();
+        await page.Locator(".toast.error[role=alert] button").Filter(new() { HasTextRegex = new("Copied|Press Ctrl") }).WaitForAsync();
+    }
+
+    [Fact]
     public async Task Sidebar_ShowsAllThreeSeededFiles()
     {
         var page = await fixture.NewPageAsync();

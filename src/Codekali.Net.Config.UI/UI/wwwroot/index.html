@@ -145,7 +145,8 @@
                         </div>
 
                         <!-- Tree view -->
-                        <div id="tree-view" class="tree hidden"></div>
+                        <nav id="key-path" aria-label="Configuration key path" hidden></nav>
+                        <div id="tree-view" role="tree" aria-label="Configuration keys" class="tree hidden"></div>
 
                         <!-- Raw / Monaco view -->
                         <div id="raw-view" class="raw-editor-wrap hidden">
@@ -368,6 +369,8 @@
         window.READONLY = '__CONFIG_UI_READONLY__' === 'true';
         window.AUDIT_ENABLED = '__CONFIG_UI_AUDIT_ENABLED__' === 'true';
         window.SHOW_RELOAD_WARNING = '__CONFIG_UI_SHOW_RELOAD_WARNING__' === 'true';
+        window.CONFIG_UI_CSRF_HEADER = '__CONFIG_UI_CSRF_HEADER__';
+        window.CONFIG_UI_CSRF_TOKEN = '__CONFIG_UI_CSRF_TOKEN__';
         window.CONFIG_UI_ACCESS_TOKEN = '__CONFIG_UI_ACCESS_TOKEN__';
     </script>
     <script src="__CONFIG_UI_PATH_PREFIX__/vs/loader.js"></script>

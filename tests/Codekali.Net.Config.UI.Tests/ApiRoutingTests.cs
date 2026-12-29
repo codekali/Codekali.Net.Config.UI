@@ -7,6 +7,10 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Xunit;
+using System.Text;
+using Codekali.Net.Config.UI.Extensions;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Codekali.Net.Config.UI.Tests;
 
@@ -60,6 +64,107 @@ public class ApiRoutingTests
         }
         ctx.Response.Body = new MemoryStream();
         return ctx;
+    }
+
+    [Theory]
+    [InlineData("/config-ui")]
+    [InlineData("/config-ui/index.html")]
+    [InlineData("/config-ui/api/files")]
+    public async Task PolicyGuardsPageAndApi(string path)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddAuthorization(o => o.AddPolicy("AdminOnly", p => p.RequireRole("Admin")));
+        using var provider = services.BuildServiceProvider();
+        var options = new ConfigUIOptions { AllowedEnvironments = ["*"], AuthorizationPolicy = "AdminOnly" };
+        var middleware = new ConfigUIMiddleware(BuildHandler(out _, out _, out _, out _),
+            new ConfigUIStaticHandler(options), _ => Task.CompletedTask, options);
+        var context = BuildContext("GET", path);
+        context.RequestServices = provider;
+        await middleware.InvokeAsync(context);
+        Assert.Equal(401, context.Response.StatusCode);
+    }
+
+    [Fact]
+    public async Task RawSave_ValidatesSubmittedContentBeforeWriting()
+    {
+        var settings = new Mock<IAppSettingsService>();
+        settings.Setup(x => x.SaveRawJsonAsync("appsettings.json", "{}", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(OperationResult.Success());
+        var schema = new Mock<ISchemaValidationService>();
+        schema.SetupGet(x => x.IsSchemaConfigured).Returns(true);
+        schema.Setup(x => x.ValidateAsync("{}", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<SchemaViolation>());
+        schema.Setup(x => x.ValidateAsync("[]", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[] { new SchemaViolation { Message = "Object required" } });
+        var handler = new EntriesApiHandler(settings.Object, schema.Object, NullLogger.Instance);
+        foreach (var (content, status) in new[] { ("[]", 400), ("{}", 200) })
+        {
+            var ctx = BuildContext("PUT", "files/appsettings.json/raw");
+            ctx.Request.Body = new MemoryStream(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { content }));
+            await handler.PutRawAsync(ctx, "appsettings.json");
+            Assert.Equal(status, ctx.Response.StatusCode);
+        }
+        settings.Verify(x => x.SaveRawJsonAsync("appsettings.json", "[]", It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public void EnvironmentHelpers_RetainCustomNamesAndIgnoreDuplicates()
+    {
+        var options = new ConfigUIOptions().AllowEnvironments(AllowedEnvironment.Staging)
+            .AllowCustomEnvironment("UAT").AllowCustomEnvironment("uat");
+        Assert.Equal(new[] { EnvironmentNames.Staging, "UAT" }, options.AllowedEnvironments);
+        Assert.True(ConfigUIMiddlewareHelpers.IsAllowedEnvironment("Uat", options));
+        Assert.False(ConfigUIMiddlewareHelpers.IsAllowedEnvironment("Production", options));
+    }
+
+    [Fact]
+    public async Task Antiforgery_RequiresCookieAndHeader_AlongsideAccessToken()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        services.AddAntiforgery(o => o.HeaderName = "X-XSRF-TOKEN");
+        services.AddConfigUI(o =>
+        {
+            o.AllowedEnvironments = ["*"];
+            o.EnableAntiforgery = true;
+            o.AccessToken = "dev-token";
+        });
+        using var provider = services.BuildServiceProvider();
+        var options = provider.GetRequiredService<ConfigUIOptions>();
+        var handler = BuildHandler(out var settings, out _, out _, out _);
+        settings.Setup(s => s.DeleteEntryAsync("appsettings.json", "Key", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(OperationResult.Success());
+        var middleware = new ConfigUIMiddleware(handler, new ConfigUIStaticHandler(options),
+            _ => Task.CompletedTask, options);
+        var page = BuildContext("GET", "/config-ui");
+        page.RequestServices = provider;
+        await middleware.InvokeAsync(page);
+        var cookie = page.Response.Headers.SetCookie.Single()!.Split(';')[0];
+        var html = Encoding.UTF8.GetString(((MemoryStream)page.Response.Body).ToArray());
+        var token = System.Text.RegularExpressions.Regex.Match(html, "CONFIG_UI_CSRF_TOKEN = '([^']+)'").Groups[1].Value;
+        Assert.NotEmpty(token);
+        Assert.Contains("frame-ancestors 'none'", page.Response.Headers.ContentSecurityPolicy.ToString());
+        Assert.Contains("<script nonce=", html);
+        Assert.Equal("no-store", page.Response.Headers.CacheControl.ToString());
+        Assert.Contains("X-XSRF-TOKEN", html);
+        async Task<int> Delete(string? csrf, bool sendCookie = true, bool sendAccess = true)
+        {
+            var ctx = BuildContext("DELETE", "/config-ui/api/files/appsettings.json/entries/Key");
+            ctx.RequestServices = provider;
+            if (sendAccess) ctx.Request.Headers["X-Config-Token"] = "dev-token";
+            if (sendCookie) ctx.Request.Headers.Cookie = cookie;
+            if (csrf != null) ctx.Request.Headers["X-XSRF-TOKEN"] = csrf;
+            await middleware.InvokeAsync(ctx);
+            return ctx.Response.StatusCode;
+        }
+        Assert.Equal(401, await Delete(token, sendAccess: false));
+        Assert.Equal(403, await Delete(null));
+        Assert.Equal(403, await Delete("invalid"));
+        Assert.Equal(403, await Delete(token, sendCookie: false));
+        Assert.InRange(await Delete(token), 200, 299);
+        settings.Verify(s => s.DeleteEntryAsync("appsettings.json", "Key", It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]

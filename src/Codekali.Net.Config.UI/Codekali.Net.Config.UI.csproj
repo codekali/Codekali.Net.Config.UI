@@ -11,14 +11,14 @@
 
 		<!-- NuGet Package Metadata -->
 		<PackageId>Codekali.Net.Config.UI</PackageId>
-		<Version>1.4.0</Version>
+		<Version>1.4.3</Version>
 		<Authors>Codekali - Jawwad A. Ayyubi</Authors>
 		<Company>Codekali</Company>
 		<Product>Codekali.Net.Config.UI</Product>
 	 <Description>Browser-based GUI for managing appsettings.json configuration files across environments in ASP.NET Core. Tree-view editor with array support, Monaco editor, comment preservation, diff viewer, audit logs, and timestamped backups.</Description>
 		<PackageReleaseNotes>
 			v1.4 — Breaking changes &amp; hardening:
-			- BREAKING: the netstandard2.1 target has been removed. The package now targets net8.0 only. Hosts that are not on .NET 8 are no longer supported. The AuthorizationPolicy option is now enforced on every target.
+			- BREAKING: the netstandard2.1 target has been removed. The package now targets net8.0 only. The netstandard2.1 assembly is no longer included. The AuthorizationPolicy option is now enforced on every target.
 			- Query-string token support is gone for good: the access token is only ever sent in the X-Config-Token header, and the README no longer documents query-string redaction.
 			- Audit operation names are now written as strings on disk instead of numbers, so reordering the AuditOperation enum can no longer reinterpret historical audit records.
 			- The audit log now rotates on the first write of a session, and no longer skips a rotation when an archive for that date already exists. Archives are now genuinely JSON Lines -- one entry per line -- so they can be streamed into a log shipper.
@@ -35,7 +35,7 @@
 			- Backup Restore &amp; History: full backup history panel with key-level diff preview and one-click restore; restore automatically creates a pre-restore backup of the current state.
 			- Change Audit Log: append-only per-file audit log recording timestamp, operation type, key path, old value, and new value; viewable in the Audit tab of the right sidebar; optionally forwarded to ILogger.
 		</PackageReleaseNotes>
-		<PackageTags>appsettings;configuration;management;ui;web-ui;devtools;dotnet;asp.net-core;middleware;json;editor;schema;validation</PackageTags>
+		<PackageTags>appsettings;monaco;aspnetcore;configuration;management;ui;web-ui;devtools;dotnet;asp.net-core;middleware;json;editor;schema;validation</PackageTags>
 		<PackageProjectUrl>https://codekali.github.io/Codekali.NET.Config.UI/</PackageProjectUrl>
 		<RepositoryUrl>https://github.com/Codekali/Codekali.Net.Config.UI</RepositoryUrl>
 		<PackageLicenseExpression>MIT</PackageLicenseExpression>
@@ -78,25 +78,8 @@
 		  // Remove multi-line comments (<!-- ... -->)
 		  html = Regex.Replace(html, @"<!--[\s\S]*?-->", "", RegexOptions.Multiline);
 
-		  // Remove comments with trailing dashes/spaces
-		  html = Regex.Replace(html, @"<!--[\s\S]*?-->", "");
-
-		  // Collapse multiple whitespaces but preserve single spaces between tags and content
-		  html = Regex.Replace(html, @">\s+<", "><");
-
-		  // Remove unnecessary whitespace around = in attributes
-		  html = Regex.Replace(html, @"\s*=\s*", "=");
-
-		  // Collapse multiple spaces to single space (but not in pre/code blocks ideally)
-		  html = Regex.Replace(html, @"\s{2,}", " ");
-
-		  // Remove leading/trailing whitespace from each line
-		  var lines = html.Split(new[] { '\n', '\r' }, System.StringSplitOptions.None);
-		  var trimmedLines = System.Linq.Enumerable.Select(lines, l => l.Trim());
-		  html = string.Join("", trimmedLines);
-
-		  // Final cleanup: trim overall
-		  html = html.Trim();
+		  // Preserve script newlines, quoted values and preformatted content.
+          html = Regex.Replace(html, @">\s+<", "><").Trim();
 
 		  File.WriteAllText(OutputFile, html);
 		]]>
@@ -118,7 +101,7 @@
 				<![CDATA[
         var css = File.ReadAllText(InputFile);
         var result = System.Text.RegularExpressions.Regex.Replace(css, @"/\*[\s\S]*?\*/", "");
-        result = System.Text.RegularExpressions.Regex.Replace(result, @"\s*([{};:,>~+])\s*", "$1");
+        result = System.Text.RegularExpressions.Regex.Replace(result, @"\s*([{};,])\s*", "$1");
         result = System.Text.RegularExpressions.Regex.Replace(result, @"\s{2,}", " ").Trim();
         File.WriteAllText(OutputFile, result);
       ]]>
@@ -206,8 +189,10 @@
 	<!-- ═════════════════════════════════════════════════════════════════════════════ -->
 	<ItemGroup>
 		<EmbeddedResource Include="UI\wwwroot\**\*" />
-		<EmbeddedResource Remove="UI\wwwroot\**\*.min.*" Condition="'$(Configuration)' == 'Release'" />
-		<EmbeddedResource Remove="UI\wwwroot\**\*.map" Condition="'$(Configuration)' == 'Release'" />
+		<EmbeddedResource Remove="UI\wwwroot\**\*.min.*" />
+		<EmbeddedResource Remove="UI\wwwroot\**\*.map" />
+		<EmbeddedResource Condition="'$(Configuration)' == 'Release'" Include="UI\wwwroot\index.min.html;UI\wwwroot\js\NetConfigUI.min.js;UI\wwwroot\css\NetConfigUI.min.css" />
+		<EmbeddedResource Condition="'$(Configuration)' == 'Release'" Remove="UI\wwwroot\index.html;UI\wwwroot\js\NetConfigUI.js;UI\wwwroot\css\NetConfigUI.css" />
 	</ItemGroup>
 	<ItemGroup>
 		<None Include="docs\README.md" Pack="true" PackagePath="\" />

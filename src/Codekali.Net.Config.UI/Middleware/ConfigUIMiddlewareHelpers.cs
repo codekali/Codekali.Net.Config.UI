@@ -119,6 +119,11 @@ namespace Codekali.Net.Config.UI.Middleware
                 .ConfigureAwait(false);
         }
 
+        private static readonly HashSet<string> AssetExtensions = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ".css", ".js", ".html", ".map", ".ico", ".png", ".svg", ".ttf", ".woff", ".woff2"
+        };
+
         /// <summary>
         /// Returns true when <paramref name="subPath"/> identifies a static asset
         /// that must be served without authentication.
@@ -128,9 +133,7 @@ namespace Codekali.Net.Config.UI.Middleware
             if (subPath.StartsWith("static/", StringComparison.OrdinalIgnoreCase))
                 return true;
 
-            var ext = Path.GetExtension(subPath).ToLowerInvariant();
-            return ext is ".css" or ".js" or ".html" or ".map" or ".ico" or ".png" or ".svg"
-                or ".ttf" or ".woff" or ".woff2";
+            return AssetExtensions.Contains(Path.GetExtension(subPath));
         }
 
         /// <summary>

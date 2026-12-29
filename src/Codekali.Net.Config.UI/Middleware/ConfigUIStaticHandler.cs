@@ -1,6 +1,9 @@
 ﻿using Codekali.Net.Config.UI.Models;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Antiforgery;
 using System.Text;
+using Microsoft.Extensions.DependencyInjection;
+using System.Text.Encodings.Web;
 
 namespace Codekali.Net.Config.UI.Middleware
 {
@@ -8,7 +11,7 @@ namespace Codekali.Net.Config.UI.Middleware
     {
         public async Task ServeIndexHtmlAsync(HttpContext ctx)
         {
-            var html = ReadEmbeddedResource("Index.html");
+            var html = ReadEmbeddedResource("index.html");
             if (html is null)
             {
                 ctx.Response.StatusCode = 404;
@@ -17,13 +20,28 @@ namespace Codekali.Net.Config.UI.Middleware
                 return;
             }
 
+            var nonce = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(24));
+            ctx.Response.Headers.ContentSecurityPolicy =
+                $"default-src 'self'; script-src 'self' 'nonce-{nonce}'; script-src-attr 'unsafe-inline'; " +
+                "style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; font-src 'self' data:; " +
+                "img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+            html = html.Replace("<script>", $"<script nonce=\"{nonce}\">");
+
             // Inject the path prefix so the JS knows where to call the API
             html = html.Replace("__CONFIG_UI_PATH_PREFIX__", _options.PathPrefix);
             html = html.Replace("__CONFIG_UI_READONLY__", _options.ReadOnly.ToString().ToLower());
             html = html.Replace("__CONFIG_UI_AUDIT_ENABLED__", _options.EnableAuditLogging.ToString().ToLower());
-            html = html.Replace("__CONFIG_UI_ACCESS_TOKEN__", _options.AccessToken ?? string.Empty);
+            var tokens = _options.EnableAntiforgery
+                ? ctx.RequestServices.GetRequiredService<IAntiforgery>().GetAndStoreTokens(ctx)
+                : null;
+            if (tokens is not null && string.IsNullOrEmpty(tokens.HeaderName))
+                throw new InvalidOperationException("Config UI requires an antiforgery header name.");
+            html = html.Replace("__CONFIG_UI_CSRF_HEADER__", JavaScriptEncoder.Default.Encode(tokens?.HeaderName ?? ""));
+            html = html.Replace("__CONFIG_UI_CSRF_TOKEN__", JavaScriptEncoder.Default.Encode(tokens?.RequestToken ?? ""));
+            ctx.Response.Headers.CacheControl = "no-store";
             html = html.Replace("__CONFIG_UI_SHOW_RELOAD_WARNING__", _options.ShowReloadWarning.ToString().ToLower());
 
+            html = html.Replace("__CONFIG_UI_ACCESS_TOKEN__", JavaScriptEncoder.Default.Encode(_options.AccessToken ?? ""));
             ctx.Response.ContentType = "text/html; charset=utf-8";
             await ctx.Response.WriteAsync(html, ctx.RequestAborted).ConfigureAwait(false);
         }
@@ -80,8 +98,8 @@ namespace Codekali.Net.Config.UI.Middleware
         {
             var assembly = typeof(ConfigUIStaticHandler).Assembly;
 
-            // In Release builds the minified variants are embedded alongside the
-            // originals. Prefer them by inserting ".min" before the extension.
+            // In Release builds the minified variants replace the originals.
+            // Resolve them by inserting ".min" before the extension.
             var minPath = ToMinPath(subPath);
             var suffix = (minPath ?? subPath).Replace('/', '.').Replace('\\', '.');
 
@@ -105,7 +123,7 @@ namespace Codekali.Net.Config.UI.Middleware
         private static string? ToMinPath(string subPath)
         {
             var ext = Path.GetExtension(subPath);
-            if (ext is not ".css" and not ".js") return null;
+            if (ext is not ".css" and not ".js" and not ".html") return null;
             return subPath[..^ext.Length] + ".min" + ext;
         }
     }

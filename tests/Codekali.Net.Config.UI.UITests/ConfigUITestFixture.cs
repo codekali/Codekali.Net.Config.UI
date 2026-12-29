@@ -23,8 +23,7 @@ public sealed class ConfigUITestFixture : IAsyncLifetime
     /// <summary>
     /// The path prefix the Config UI is mounted at. Defaults to <c>/config-ui</c>;
     /// override with <c>CONFIGUI_TEST_PATH_PREFIX</c> when running against an
-    /// instance that uses a different prefix (the sample app uses
-    /// <c>/configuration</c>).
+    /// instance that uses a different prefix.
     /// </summary>
     public string PathPrefix { get; private set; } = "/config-ui";
 
@@ -90,7 +89,7 @@ public sealed class ConfigUITestFixture : IAsyncLifetime
         // Remove the throwaway config directory.
         try
         {
-            if (Directory.Exists(ConfigDirectory))
+            if (Environment.GetEnvironmentVariable("CONFIGUI_TEST_CONFIG_DIRECTORY") is null && Directory.Exists(ConfigDirectory))
                 Directory.Delete(ConfigDirectory, recursive: true);
         }
         catch (IOException)
@@ -217,7 +216,7 @@ public sealed class ConfigUITestFixture : IAsyncLifetime
             StartInfo = new ProcessStartInfo
             {
                 FileName = "dotnet",
-                Arguments = $"run --no-build --urls \"{BaseUrl}\"",
+                Arguments = $"run --no-build --no-launch-profile --configuration {new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name} --urls \"{BaseUrl}\"",
                 WorkingDirectory = sampleAppPath,
                 UseShellExecute = false,
                 CreateNoWindow = true,
@@ -226,6 +225,7 @@ public sealed class ConfigUITestFixture : IAsyncLifetime
                 EnvironmentVariables =
                 {
                     ["ASPNETCORE_ENVIRONMENT"] = "Development",
+                    ["CONFIGUI_TEST_HOST"] = "1",
                     // Point the library at our controlled test directory.
                     ["CONFIGUI_CONFIG_DIRECTORY"] = ConfigDirectory,
                     ["CONFIGUI_ACCESS_TOKEN"] = AccessToken ?? string.Empty,
@@ -252,14 +252,15 @@ public sealed class ConfigUITestFixture : IAsyncLifetime
     private async Task WaitForHostAsync(int maxWaitMs = 30_000)
     {
         using var http = new HttpClient();
-        var url = $"{BaseUrl}/config-ui";
+        var url = ConfigUIPath;
         var sw = Stopwatch.StartNew();
         Console.WriteLine($"[Fixture] Waiting for host at {url} ...");
         while (sw.ElapsedMilliseconds < maxWaitMs)
         {
             try
             {
-                var resp = await http.GetAsync(url);
+                using var resp = await http.GetAsync(url);
+                resp.EnsureSuccessStatusCode();
                 Console.WriteLine($"[Fixture] Host responded: {(int)resp.StatusCode}");
                 return;
             }

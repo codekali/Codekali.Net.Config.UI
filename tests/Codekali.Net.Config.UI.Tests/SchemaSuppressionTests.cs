@@ -39,6 +39,25 @@ public class SchemaSuppressionTests
     // ── marker placement ───────────────────────────────────────────────────
 
     [Fact]
+    public async Task CancelledFirstLoad_CanRetryWithConcurrentReaders()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            await File.WriteAllTextAsync(path, TypeSchema);
+            var service = new SchemaValidationService(new ConfigUIOptions { SchemaPath = path },
+                NullLogger<SchemaValidationService>.Instance);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                service.GetSchemaJsonAsync(new CancellationToken(true)));
+            var readers = Enumerable.Range(0, 24).Select(_ => service.GetSchemaJsonAsync());
+            Assert.All(await Task.WhenAll(readers), json => Assert.Equal(TypeSchema, json));
+            Assert.Equal(TypeSchema, service.GetSchemaJson());
+            Assert.Single(await service.ValidateAsync("""{"Strict":"wrong"}"""));
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public async Task MarkerOnTheSameLineAsTheKey_SuppressesTheKey()
     {
         var svc = BuildService();

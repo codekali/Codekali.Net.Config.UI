@@ -33,7 +33,7 @@ Open `https://localhost:{PORT}/config-ui`.
 | **Copy/Move keys** | Migrate keys between environment files with collision detection |
 | **Side-by-side diff** | Compare any two environment files |
 | **Versioned backups** | Sequential `.bak` files with history panel, diff preview, and one-click restore |
-| **Audit log** | Append-only per-file change log with old/new values |
+| **Audit log** | Per-file change log with old/new values and daily JSON Lines archives |
 | **Hot reload detection** | Banner notification when a file changes externally |
 | **Sensitive value masking** | Passwords, secrets, tokens masked by default |
 | **Dark/Light mode** | Toggle in the UI |
@@ -46,8 +46,8 @@ Open `https://localhost:{PORT}/config-ui`.
 builder.Services.AddConfigUI(options =>
 {
     options.PathPrefix               = "/config-ui";
-    options.AccessToken              = "your-secret-token";
-    options.AuthorizationPolicy      = "ConfigUIAccess";        // OR use AccessToken, not both
+    options.EnableAntiforgery        = true;
+    options.AuthorizationPolicy      = "ConfigUIAccess";        // register this policy on the host
     options.AllowedEnvironments      = ["Development", "Staging"];   // defaults to ["Development"]
     options.AllowedHosts             = null;                   // e.g. ["127.0.0.1", "192.168.1.0/24"]
     options.MaskSensitiveValues      = true;
@@ -92,25 +92,34 @@ builder.Services.AddConfigUI(options =>
 
 ## Middleware Order
 
-Config UI must be registered **before** `UseAuthentication()` and `UseAuthorization()`
-in your pipeline. Config UI handles its own token-based authentication internally and
-does not participate in ASP.NET Core's auth pipeline.
+For a named authorization policy, authenticate the user before Config UI checks the policy. The policy applies to the HTML page and API. The host must register its authentication scheme and the named policy.
 
 ```csharp
-app.UseCors();
-
-app.UseConfigUI(); // ← must come before auth
-
 app.UseAuthentication();
+app.UseConfigUI();
 app.UseAuthorization();
-
 app.MapControllers();
 ```
----
 
-Placing `UseConfigUI()` after `UseAuthorization()` will result in `401 Unauthorized`
-responses if your app has a default authorization policy, or unexpected behavior if
-your app uses authentication middleware that rejects unauthenticated requests.
+An earlier fallback authorization policy can block the UI. Set `ValidateMiddlewareOrder = true` to log an order reminder on startup. It cannot inspect the actual order of arbitrary host middleware.
+
+### Environment names
+
+```csharp
+using Codekali.Net.Config.UI.Models;
+
+builder.Services.AddConfigUI(o =>
+    o.AllowEnvironments(AllowedEnvironment.Development, AllowedEnvironment.Staging)
+     .AllowCustomEnvironment("UAT"));
+```
+
+String lists and `EnvironmentNames.Production` also work. Environment checks ignore case.
+
+### Antiforgery protection
+
+Set `EnableAntiforgery = true` for cookie-authenticated hosts. This option defaults to false for compatibility. The browser sends the ASP.NET Core antiforgery cookie and request header on writes. To use the header name `X-XSRF-TOKEN`, configure the host with `builder.Services.AddAntiforgery(o => o.HeaderName = "X-XSRF-TOKEN");`. This header name applies across the host. Direct API clients must retain the cookie and send the matching request token from the page. If configured, the access token is also required.
+
+The page uses a per-response nonce for its inline scripts. The content security policy permits inline event attributes and styles for the existing UI and Monaco. Test any stricter host policy with both editors.
 
 ## Schema Validation
 
@@ -182,7 +191,7 @@ builder.Services.AddSingleton<IConfigurationTest, ProductionChecks>();
 
 ## Security
 
-The middleware returns **404** outside an allowed environment — it does not expose its existence. For non-development use, always set `AllowedEnvironments` and configure either `AccessToken` or `AuthorizationPolicy`.
+The middleware returns **404** outside an allowed environment — it does not expose its existence. For non-development use, always set `AllowedEnvironments` and configure `AuthorizationPolicy`. The embedded token is visible to anyone who can load the page.
 
 ### Production hardening checklist
 
@@ -191,7 +200,7 @@ Before enabling the Config UI outside development, work through this list:
 | # | Check | How |
 |---|-------|-----|
 | 1 | **Environment is locked down** | `AllowedEnvironments` should list only the environments you intend to expose. The default is `["Development"]` — never widen it to `["*"]` in production. |
-| 2 | **Authentication is on** | Set `AccessToken` **or** `AuthorizationPolicy`. With neither, the UI is completely unauthenticated and anyone who can reach the endpoint can read your configuration. |
+| 2 | **Authentication is on** | Use a named `AuthorizationPolicy` and configure host authentication. A page-supplied token alone does not identify the caller. |
 | 3 | **Network restriction** | Set `AllowedHosts` to the IP ranges or CIDR blocks that should have access, e.g. `["127.0.0.1", "10.0.0.0/8"]`. Requests from other addresses receive a bare 404 — **note that hostnames like `localhost` are not matched, only literal IP addresses**. If you need to allow localhost, explicitly add IPv6 `::1` and consider the use of `X-Forwarded-For` in a trusted proxy setup. **A reverse proxy must be present** and trusted; without it, a client can forge `X-Forwarded-For` and bypass the allow-list entirely. |
 | 4 | **Secrets stay masked** | Keep `MaskSensitiveValues = true` (the default). Values whose key name contains `password`, `secret`, `token`, `apikey` or `connectionstring` are masked until explicitly revealed. |
 | 5 | **Read-only where possible** | `ReadOnly = true` rejects every write endpoint with HTTP 403. Use this if developers only need to *inspect* configuration. |
@@ -296,7 +305,7 @@ Backups can also be pruned manually from the UI — the Backups tab has a delete
 
 ## Audit log retention
 
-The per-file `.audit.json` log is trimmed automatically so it never grows without bound:
+The built-in file repository streams a newest-first JSON array into an atomic replacement. Daily archives append compact JSON Lines. The active log defaults to 500 entries. A limit of zero disables trimming.
 
 ```csharp
 builder.Services.AddConfigUI(options =>
@@ -357,9 +366,17 @@ Because the writer never re-emits the document, the result is that a file contai
 
 **Minimum host requirements:** a host that can run ASP.NET Core 8.0 or later. The package depends on `System.Text.Json` 8.0.5 or later and `Microsoft.Extensions.*` 8.0.0 or later (both are declared as package dependencies and resolved automatically).
 
-**Note:** Dropping `netstandard2.1` support is a breaking change for consumers using that target. The library now ships as a single-target `net8.0` package; consumers on older frameworks must add a reference to the appropriate runtime package.
+**Note:** Dropping `netstandard2.1` support is a breaking change for consumers using that target. The library now ships as a single-target `net8.0` package; applications on older frameworks must upgrade before installing this version.
 
 ---
+
+## Changes in 1.4.x
+
+- The package targets .NET 8. Access tokens travel in request headers only.
+- Use arrow keys, Home, End and Enter in the tree. Select a breadcrumb to return to a parent key. Hover over marked rows to read validation errors.
+- The browser remembers the theme and editor mode when local storage is available. Error messages include a copy button.
+- The raw save endpoint validates submitted JSON against the configured schema. The editor checks for external changes every ten seconds.
+- Audit logs accept legacy numeric operations and write names. Daily archives store one JSON object per line.
 
 ## What's New in v1.3
 
@@ -379,7 +396,7 @@ Because the writer never re-emits the document, the result is that a file contai
 ## v1.2
 
 - **Versioned Backup System** — sequential `.bak` files per environment with history panel, diff preview, and one-click restore
-- **Change Audit Log** — append-only `.audit.json` log per file; optionally forwarded to `ILogger`
+- **Change Audit Log** — active `.audit.json` log per file; optionally forwarded to `ILogger`
 
 ---
 

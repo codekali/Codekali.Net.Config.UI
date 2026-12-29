@@ -1,6 +1,35 @@
 # Codekali.Net.Config.UI — Comprehensive Review & Release Plan
 
-## 1. Overview
+## Local release status — 29 December 2026
+
+The combined package is **1.4.3**. The October 22 consolidated review selected T-01 through T-18. Those items are represented in local history through `1e58eee`. This update also incorporates the 1.4.x implementation phases and U-01 through U-05. The original review below is retained as historical context. Use the [package guide](src/Codekali.Net.Config.UI/docs/README.md) for current setup.
+
+| Scope | Implementation |
+| --- | --- |
+| P1 | Ten-second polling, protection for unsaved edits, async schema reads, direct backup deletion, optional antiforgery headers, middleware guidance and startup reminders |
+| P2 | Entries, backup, swap, schema and audit handlers, cached line offsets, environment constants and helpers, streamed audit snapshots with daily JSON Lines archives |
+| P3 | Host-compatible antiforgery tokens, nonce-based content security policy, package metadata and symbol validation |
+| P4 | Single net8.0 assembly, no netstandard2.1 polyfill. The later T-02 decision supersedes the older multi-target proposal. |
+| UI | Schema hints, copyable errors, key breadcrumbs, saved theme and editor mode, keyboard navigation and visible focus. Secondary text contrast on the three theme surfaces ranges from 6.14 to 7.57 in dark mode and 5.29 to 6.22 in light mode. |
+
+### Local verification
+
+On Windows, the Release solution build completed with zero warnings and errors. All 126 unit and handler tests and all 76 Chromium tests passed. A separate .NET 8 consumer restored the local NuGet package, built the app, verified the 12 embedded resources including minified assets and Monaco, and matched the portable PDB identifier to the DLL. Remote workflows and publication were outside this local verification.
+
+### Implementation choices
+
+- Active audit logs retain their newest-first JSON array contract. The file repository streams an atomic replacement with a default limit of 500 entries. Daily JSON Lines archives append on rotation. The active file still incurs linear I/O.
+- Policy-based access requires a populated principal. Use authentication before the UI. The optional startup message provides guidance because arbitrary middleware ordering cannot be reliably inferred at registration time.
+- The CSP allows inline event attributes and styles for compatibility. The nonce applies to inline script blocks.
+- The package build generates minified assets for Release. The project under `src` is the package source. CI builds the solution before running tests.
+
+### Separate backlog
+
+The extended roadmap beyond 1.4.x includes assertion history, multi-project operations and plugin features. The registration redesign, database storage and separate per-editor diff views remain wishlist items. The current file comparison view is shared.
+
+## Historical review
+
+### 1. Overview
 
 This document captures all architectural, design, efficiency, optimization, and security findings from a thorough review of the `Codekali.Net.Config.UI` NuGet package. 
 

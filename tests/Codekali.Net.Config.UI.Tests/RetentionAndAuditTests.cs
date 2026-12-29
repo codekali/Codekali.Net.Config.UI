@@ -46,6 +46,19 @@ public class RetentionAndAuditTests : IDisposable
     // ── R-11: audit log trimming ──────────────────────────────────────────
 
     [Fact]
+    public async Task InvalidAuditFile_IsPreservedDuringStreamingWrite()
+    {
+        var (repo, options) = BuildRepo();
+        options.EnableAuditLogging = true;
+        var audit = new AuditService(repo, options, NullLogger<AuditService>.Instance);
+        var path = Path.Combine(_configDirectory, "appsettings.json.audit.json");
+        await File.WriteAllTextAsync(path, "[{");
+        await audit.RecordAsync("appsettings.json", AuditOperation.Update, "Key", "a", "b");
+        Assert.Equal("[{", await File.ReadAllTextAsync(path));
+        Assert.Single(Directory.GetFiles(_configDirectory));
+    }
+
+    [Fact]
     public async Task RecordAsync_WhenLogExceedsMax_TrimsOldestEntries()
     {
         var opts = new ConfigUIOptions

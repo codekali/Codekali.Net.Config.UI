@@ -7,6 +7,9 @@ namespace Codekali.Net.Config.UI.Models;
 /// </summary>
 public sealed class ConfigUIOptions
 {
+    /// <summary>Require ASP.NET Core antiforgery cookies and request headers for API writes.</summary>
+    public bool EnableAntiforgery { get; set; }
+
     /// <summary>
     /// The URL path prefix at which the Config UI is served.
     /// Defaults to <c>/config-ui</c>.
@@ -18,7 +21,10 @@ public sealed class ConfigUIOptions
     /// Defaults to <c>["Development"]</c>.
     /// Use <c>["*"]</c> to allow all environments (not recommended for production).
     /// </summary>
-    public IReadOnlyList<string> AllowedEnvironments { get; set; } = ["Development"];
+    public IReadOnlyList<string> AllowedEnvironments { get; set; } = [EnvironmentNames.Development];
+
+    /// <summary>Log startup guidance about authentication order for the configured access mode.</summary>
+    public bool ValidateMiddlewareOrder { get; set; }
 
     /// <summary>
     /// Optional access token that callers must supply via the

@@ -31,4 +31,6 @@ public interface ISchemaValidationService
     /// Returns <c>null</c> when no schema is configured.
     /// </summary>
     string? GetSchemaJson();
+    /// <summary>Loads the editor schema without blocking the request thread.</summary>
+    Task<string?> GetSchemaJsonAsync(CancellationToken ct = default) => Task.FromResult(GetSchemaJson());
 }

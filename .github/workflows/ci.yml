@@ -27,7 +27,7 @@ jobs:
             8.0.x
 
       - name: Restore dependencies
-        run: dotnet restore
+        run: dotnet restore Codekali.Net.Config.UI.sln
 
       - name: Comment preservation round-trip tests
         run: |
