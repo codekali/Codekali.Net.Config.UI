@@ -25,7 +25,7 @@ dotnet test tests/Codekali.Net.Config.UI.Tests -c Release --no-build
 dotnet run --project samples/SampleWebApp --urls http://localhost:5100
 
 # Pack NuGet
-dotnet pack src/Codekali.Net.Config.UI -c Release --no-build -o nupkg
+dotnet pack src/Codekali.Net.Config.UI -c Release --no-build -o nupkg -p:RepositoryBranch=develop
 ```
 
 > Asset minification (HTML, CSS, JS) runs automatically as part of the Release build via inline MSBuild tasks defined in the `.csproj`. No external toolchain required.
@@ -40,7 +40,7 @@ dotnet pack src/Codekali.Net.Config.UI -c Release --no-build -o nupkg
 
 **Backup policy** — backups are not created automatically on every save. Users trigger them explicitly via the UI. The `IBackupService` is also called internally before environment swap operations.
 
-**Middleware guard order** — static assets (CSS, JS) are served before the environment and token guards so the login page renders correctly on restricted environments.
+**Middleware guard order** — static assets load separately. Environment and host restrictions apply to the editor page and API, followed by the configured policy. API requests also enforce the configured access token and write controls.
 
 **Monaco is bundled, not fetched** — the editor ships inside the package (`UI/wwwroot/vs/`) and is served from the app's own path prefix. There is no CDN request at runtime, so the UI works fully offline. `MonacoEnvironment.getWorkerUrl` in `index.html` points the web-worker bootstrap at the bundled `base/worker/workerMain.js`; the bootstrap then loads the language-specific module over AMD, using its own relative paths.
 
@@ -48,9 +48,9 @@ dotnet pack src/Codekali.Net.Config.UI -c Release --no-build -o nupkg
 
 ## Version History
 
-### v1.4.3
+### v2.0.0
 
-See the [1.4.x release checklist](REVIEW_AND_RELEASE_PLAN.md) for changes and local verification.
+See the [2.0.0 release checklist](REVIEW_AND_RELEASE_PLAN.md) for changes and local verification.
 
 ### v1.3.1
 - Bug fixes and stability improvements for schema validation and assertion runner

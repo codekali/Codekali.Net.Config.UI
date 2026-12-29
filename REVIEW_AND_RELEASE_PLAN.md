@@ -2,7 +2,7 @@
 
 ## Local release status — 29 December 2026
 
-The combined package is **1.4.3**. The October 22 consolidated review selected T-01 through T-18. Those items are represented in local history through `1e58eee`. This update also incorporates the 1.4.x implementation phases and U-01 through U-05. The original review below is retained as historical context. Use the [package guide](src/Codekali.Net.Config.UI/docs/README.md) for current setup.
+Release **2.0.0** is the single upgrade from public version 1.3.2. The .NET Standard 2.1 assembly was removed. Versions 1.3.3 through 1.4.3 were development milestones and should not be published as intermediate releases. The October 22 consolidated review selected T-01 through T-18. Those items are represented in local history through `1e58eee`. This update also incorporates the 1.4.x implementation phases and U-01 through U-05. The original review below is retained as historical context. Use the [package guide](src/Codekali.Net.Config.UI/docs/README.md) for current setup.
 
 | Scope | Implementation |
 | --- | --- |
@@ -14,7 +14,7 @@ The combined package is **1.4.3**. The October 22 consolidated review selected T
 
 ### Local verification
 
-On Windows, the Release solution build completed with zero warnings and errors. All 126 unit and handler tests and all 76 Chromium tests passed. A separate .NET 8 consumer restored the local NuGet package, built the app, verified the 12 embedded resources including minified assets and Monaco, and matched the portable PDB identifier to the DLL. Remote workflows and publication were outside this local verification.
+On Windows, the Release solution build completed with zero warnings and errors. All 126 unit and handler tests and all 76 Chromium tests passed. A separate .NET 8 consumer restored the local NuGet package, built the app, verified the 12 embedded resources including minified assets and Monaco, and matched the portable PDB identifier to the DLL. Remote workflows and publication require separate verification.
 
 ### Implementation choices
 
@@ -26,6 +26,12 @@ On Windows, the Release solution build completed with zero warnings and errors. 
 ### Separate backlog
 
 The extended roadmap beyond 1.4.x includes assertion history, multi-project operations and plugin features. The registration redesign, database storage and separate per-editor diff views remain wishlist items. The current file comparison view is shared.
+
+## Release procedure
+
+1. Verify that the intended commit is on `develop` and the remote checks pass.
+2. Confirm the package and matching symbols in `nupkg` both have version 2.0.0 and refer to that commit.
+3. Publish only `Codekali.Net.Config.UI.2.0.0.nupkg` with its matching `.snupkg` beside it. Do not use a wildcard in a directory containing older builds. A push to `main` also triggers the automated release workflow.
 
 ## Historical review
 

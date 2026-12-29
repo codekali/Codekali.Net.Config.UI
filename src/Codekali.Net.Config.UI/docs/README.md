@@ -4,10 +4,17 @@ Browser-based configuration management UI for ASP.NET Core. Edit `appsettings.js
 
 ---
 
+## Upgrading from 1.3.2 to 2.0.0
+
+1. Target .NET 8 or later. This package contains only the `net8.0` assembly. Keep 1.3.2 if you still require the .NET Standard 2.1 build.
+2. Send API tokens in `X-Config-Token`. Remove tokens from URLs. Use a named policy for shared hosts and call `UseAuthentication()` before `UseConfigUI()`. The policy protects both the page and API.
+3. Update external audit readers to accept operation names and legacy numeric values. The active file is a newest-first JSON array. Daily archives contain one JSON object per line.
+4. If you enable antiforgery protection, update custom API clients to send the cookie and corresponding request header. The bundled editor handles this automatically.
+
 ## Quick Start
 
 ```bash
-dotnet add package Codekali.Net.Config.UI
+dotnet add package Codekali.Net.Config.UI --version 2.0.0
 ```
 
 ```csharp
@@ -229,8 +236,7 @@ When the list is set, a request from an address that is not on it receives **404
 ### Log redaction
 
 The access token is sent in the `X-Config-Token` **header**, never in the query string, so it
-does not appear in standard request URLs or IIS logs. Query-string token support was removed
-in v1.3 and is not coming back.
+does not appear in standard request URLs or IIS logs. Version 2.0.0 ignores tokens supplied in the URL.
 
 If your logging pipeline captures request headers, configure it to omit `X-Config-Token`
 so the token is never persisted in log files:
@@ -370,7 +376,7 @@ Because the writer never re-emits the document, the result is that a file contai
 
 ---
 
-## Changes in 1.4.x
+## Changes in 2.0.0
 
 - The package targets .NET 8. Access tokens travel in request headers only.
 - Use arrow keys, Home, End and Enter in the tree. Select a breadcrumb to return to a parent key. Hover over marked rows to read validation errors.
@@ -378,7 +384,7 @@ Because the writer never re-emits the document, the result is that a file contai
 - The raw save endpoint validates submitted JSON against the configured schema. The editor checks for external changes every ten seconds.
 - Audit logs accept legacy numeric operations and write names. Daily archives store one JSON object per line.
 
-## What's New in v1.3
+## Earlier features retained in 2.0.0
 
 - **Schema Validation Engine** — JSON Schema draft-07 subset; violations block saves and appear inline in the tree view and Monaco editor
 - **Configuration Assertion Runner** — `IConfigurationTest` interface with in-UI test runner panel

@@ -1,6 +1,12 @@
-# Guide: Extending Support for Other .NET Versions
+# Framework support in 2.0.0
 
-This guide describes how to expand `Codekali.Net.Config.UI` from its current dual target (`net8.0` + `netstandard2.1`) to a broader set of runtimes — specifically **netcore3.1, .NET 6, .NET 7, and .NET 8** — while removing `netstandard2.1`.
+The package targets **net8.0 only**. Version 1.3.2 remains the choice for hosts that require the .NET Standard 2.1 assembly. See the [current release decisions](REVIEW_AND_RELEASE_PLAN.md).
+
+## Archived multi-target proposal
+
+The following proposal was superseded. Its project examples and support descriptions do not apply to 2.0.0.
+
+This guide describes how to expand `Codekali.Net.Config.UI` from its previous dual target (`net8.0` + `netstandard2.1`) to a broader set of runtimes — specifically **netcore3.1, .NET 6, .NET 7, and .NET 8** — while removing `netstandard2.1`.
 
 It includes:
 - Updated `csproj` with multi-TF and conditional PackageReferences

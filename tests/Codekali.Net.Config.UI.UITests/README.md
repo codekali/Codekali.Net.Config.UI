@@ -4,6 +4,10 @@ End-to-end UI tests using **Playwright** + **xUnit**. Every test spins up a real
 
 ---
 
+## Release 2.0.0
+
+The Release build exercises the minified browser assets and bundled Monaco. The disposable sample server enables antiforgery protection. Navigation tests cover keyboard focus, breadcrumbs, remembered preferences, schema hints and copying errors.
+
 ## Prerequisites
 
 - .NET 8 SDK
