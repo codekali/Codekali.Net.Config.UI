@@ -4,10 +4,15 @@ on:
   push:
     branches:
       - main
+  workflow_dispatch:
 
 jobs:
   release:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     
     steps:
       - uses: actions/checkout@v4
@@ -35,5 +40,13 @@ jobs:
       - name: Pack NuGet package
         run: dotnet pack src/Codekali.Net.Config.UI/Codekali.Net.Config.UI.csproj --no-build --configuration Release --output ./nupkg
       
+      - name: Authenticate to NuGet using Trusted Publishing
+        uses: NuGet/login@v1
+        id: nuget-login
+        with:
+          user: jawwadayyubi
+
       - name: Push to NuGet
-        run: dotnet nuget push ./nupkg/Codekali.Net.Config.UI.*.nupkg --api-key ${{ secrets.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json --skip-duplicate
+        env:
+          NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+        run: dotnet nuget push ./nupkg/Codekali.Net.Config.UI.*.nupkg --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
