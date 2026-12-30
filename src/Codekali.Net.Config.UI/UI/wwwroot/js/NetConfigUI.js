@@ -7,10 +7,11 @@ let revealedPaths = new Set();
 let activeEditorPath = null;
 let autoSaveOnBlur = true;
 let searchQuery = '';
+let lastSavedContent = '';
 let editorMode = 'tree';
 let currentView = 'editor';
 const revealedValues = {};
-const _token = new URLSearchParams(window.location.search).get('token') || '';
+const _token = window.CONFIG_UI_ACCESS_TOKEN || '';
 
 // ── Monaco state ──────────────────────────────────────────────────────────
 let _monacoInstance = null;
@@ -23,7 +24,97 @@ let _rsTab = 'backups';
 let _rsResizing = false;
 
 // ── Boot ──────────────────────────────────────────────────────────────────
+const preferenceKey = key => 'config-ui:' + window.CONFIG_UI_API_BASE + ':' + key;
+function preference(key, value) {
+   try {
+      if (value === undefined) return localStorage.getItem(preferenceKey(key));
+      localStorage.setItem(preferenceKey(key), value);
+   } catch { /* Storage may be disabled. Keep the in-memory setting. */ }
+}
+
+let selectedPath = '';
+let schemaMessages = new Map();
+
+function updateRowHints() {
+   for (const row of document.querySelectorAll('#tree-view .tree-row')) {
+      const hint = schemaMessages.get(row.dataset.path);
+      row.title = hint || (row.hasAttribute('ondblclick') ? 'Double-click to edit' : '');
+      row.classList.toggle('schema-error', !!hint);
+      if (hint) row.setAttribute('aria-description', hint);
+      else row.removeAttribute('aria-description');
+   }
+}
+
+function selectTreeRow(row, focus = false) {
+   const nav = document.getElementById('key-path');
+   nav.replaceChildren();
+   nav.hidden = !row || editorMode !== 'tree';
+   if (!row) return;
+   const previous = document.querySelector('#tree-view [tabindex="0"]');
+   if (previous) previous.tabIndex = -1;
+   row.tabIndex = 0;
+   selectedPath = row.dataset.path;
+   const parts = selectedPath.split(':');
+   parts.forEach((key, i) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = key;
+      if (i === parts.length - 1) button.setAttribute('aria-current', 'location');
+      button.onclick = () => focusPath(parts.slice(0, i + 1).join(':'));
+      if (i) nav.append(' / ');
+      nav.append(button);
+   });
+   if (focus) row.focus();
+}
+
+function focusPath(path, focus = true) {
+   const rows = Array.from(document.querySelectorAll('#tree-view .tree-row'));
+   selectTreeRow(rows.find(r => r.dataset.path === path) || rows[0], focus);
+}
+
+function navigateTree(event) {
+   const row = event.target;
+   if (!row.matches('.tree-row') || event.altKey || event.ctrlKey || event.metaKey) return;
+   const rows = Array.from(row.closest('[role="tree"]').querySelectorAll('.tree-row'));
+   const index = rows.indexOf(row);
+   const expanded = row.getAttribute('aria-expanded');
+   let next;
+   switch (event.key) {
+      case 'Home': next = rows[0]; break;
+      case 'End': next = rows[rows.length - 1]; break;
+      case 'ArrowDown': next = rows[index + 1]; break;
+      case 'ArrowUp': next = rows[index - 1]; break;
+      case 'ArrowRight':
+         if (expanded === 'false') row.click();
+         else if (expanded === 'true' && rows[index + 1]?.dataset.path.startsWith(row.dataset.path + ':'))
+            next = rows[index + 1];
+         break;
+      case 'ArrowLeft':
+         if (expanded === 'true') row.click();
+         else if (row.dataset.path.includes(':')) focusPath(row.dataset.path.slice(0, row.dataset.path.lastIndexOf(':')));
+         break;
+      case 'Enter':
+         if (expanded !== null) row.click();
+         else if (row.hasAttribute('ondblclick')) row.dispatchEvent(new MouseEvent('dblclick'));
+         break;
+      default: return;
+   }
+   event.preventDefault();
+   if (next) selectTreeRow(next, true);
+}
+
 document.addEventListener('DOMContentLoaded', async () => {
+   if (preference('theme') === 'light') toggleTheme();
+   if (preference('mode') === 'raw') setEditorMode('raw');
+   const tree = document.getElementById('tree-view');
+   tree.addEventListener('keydown', navigateTree);
+   tree.addEventListener('focusin', e => {
+      if (e.target.matches('.tree-row') && e.target.dataset.path !== selectedPath) selectTreeRow(e.target);
+   });
+   tree.addEventListener('click', e => {
+      const row = e.target.closest('.tree-row');
+      if (row && !e.target.closest('button')) selectTreeRow(row);
+   }, true);
    if (window.READONLY) {
       document.getElementById('readonly-badge').classList.remove('hidden');
       document.getElementById('add-btn').disabled = true;
@@ -33,15 +124,36 @@ document.addEventListener('DOMContentLoaded', async () => {
       document.getElementById('rs-tab-audit').style.display = 'none';
       document.getElementById('rs-panel-audit').classList.add('hidden');
    }
+   if (window.SHOW_RELOAD_WARNING) showReloadWarning();
    await loadFileList();
 });
 
+// ── IOptions reload warning banner ───────────────────────────────────────
+// Reminds the developer that plain IOptions<T> is a startup snapshot, so
+// changes written through the Config UI only take effect after a restart
+// unless the host consumes IOptionsSnapshot<T> or IOptionsMonitor<T>.
+
+function showReloadWarning() {
+   const banner = document.getElementById('reload-warning-banner');
+   if (!banner) return;
+   banner.classList.remove('hidden');
+   banner.style.display = 'flex';
+}
+
+function dismissReloadWarning() {
+   const banner = document.getElementById('reload-warning-banner');
+   if (!banner) return;
+   banner.classList.add('hidden');
+   banner.style.display = 'none';
+}
+
 // ── API ───────────────────────────────────────────────────────────────────
 async function api(method, path, body) {
-   const sep = path.includes('?') ? '&' : '?';
-   const url = window.CONFIG_UI_API_BASE + path + (_token ? `${sep}token=${encodeURIComponent(_token)}` : '');
+   const url = window.CONFIG_UI_API_BASE + path; 
    const opts = { method, headers: { 'Content-Type': 'application/json' } };
    if (body !== undefined) opts.body = JSON.stringify(body);
+   if (window.CONFIG_UI_CSRF_HEADER && method !== 'GET')
+      opts.headers[window.CONFIG_UI_CSRF_HEADER] = window.CONFIG_UI_CSRF_TOKEN;
    if (_token) opts.headers['X-Config-Token'] = _token;
    const res = await fetch(url, opts);
    return res.json();
@@ -72,7 +184,7 @@ let _hotReloadDismissed = false;
 
 function startHotReloadPolling() {
    if (_hotReloadInterval) return;
-   _hotReloadInterval = setInterval(checkHotReload, 1000000);
+   _hotReloadInterval = setInterval(checkHotReload, 10000);
 }
 
 function stopHotReloadPolling() {
@@ -98,7 +210,8 @@ async function checkHotReload() {
       if (!_hotReloadDismissed)
          showHotReloadBanner(changed);
 
-      if (changed.includes(currentFile?.fileName))
+      const editing = activeEditorPath || (editorMode === 'raw' && getRawEditorContent() !== lastSavedContent);
+      if (!editing && changed.includes(currentFile?.fileName))
          await loadEntries();
 
    } catch { /* network blip — ignore */ }
@@ -111,7 +224,7 @@ function showHotReloadBanner(changedFiles) {
    banner.id = 'hot-reload-banner';
    banner.className = 'hot-reload-banner';
    banner.innerHTML = `
-      <span>🔄 <strong>${changedFiles.join(', ')}</strong> was modified externally and has been reloaded.</span>
+      <span>File changed on disk: <strong>${escHtml(changedFiles.join(', '))}</strong>. Unsaved edits are kept.</span>
       <button class="btn btn-ghost btn-sm" onclick="dismissHotReloadBanner()" style="margin-left:auto">✕ Dismiss</button>
    `;
 
@@ -176,6 +289,7 @@ function showSaveStatus() {
    }, 600);
 }
 
+const environmentClasses = new Map([['base', 'base'], ['development', 'dev'], ['production', 'prod'], ['staging', 'stg']]);
 function renderFileList() {
    const el = document.getElementById('file-list');
    if (!files.length) {
@@ -184,9 +298,9 @@ function renderFileList() {
    }
    el.innerHTML = files.map(f => {
       const env = f.environment;
-      const cls = env === 'Base' ? 'base' : env === 'Development' ? 'dev' : env === 'Production' ? 'prod' : env === 'Staging' ? 'stg' : '';
+      const cls = environmentClasses.get(env.toLowerCase()) || '';
       const active = currentFile && currentFile.fileName === f.fileName;
-      return `<div class="file-item ${active ? 'active' : ''}" onclick="selectFile('${escAttr(f.fileName)}')">
+      return `<div class="file-item ${active ? 'active' : ''}" onclick="selectFile('${escHandlerArg(f.fileName)}')">
               <span class="file-env-pill ${cls}">${env.slice(0, 4)}</span>
               <span class="file-name" title="${escAttr(f.fileName)}">${escHtml(f.fileName)}</span>
             </div>`;
@@ -194,6 +308,8 @@ function renderFileList() {
 }
 
 async function selectFile(fileName) {
+   selectedPath = '';
+   schemaMessages.clear();
    currentFile = files.find(f => f.fileName === fileName);
    expandedPaths.clear();
    revealedPaths.clear();
@@ -241,9 +357,11 @@ async function loadEntries() {
       const r = await api('GET', `/files/${enc(currentFile.fileName)}/raw`);
       if (!r.success) { toast(r.error, 'error'); showEditorLoading(false); return; }
       await setRawEditorContent(r.data);
+      lastSavedContent = getRawEditorContent();
       showEditorLoading(false);
       document.getElementById('raw-view').classList.remove('hidden');
    }
+   await validateCurrentFile();
 }
 
 async function refreshFile() {
@@ -259,6 +377,8 @@ function renderTree() {
       : '<div class="text-muted" style="padding:16px;font-size:13px">No keys match your search.</div>';
    showEditorLoading(false);
    container.classList.remove('hidden');
+   focusPath(selectedPath, false);
+   updateRowHints();
    if (activeEditorPath) {
       const slot = document.getElementById('slot-' + pathToId(activeEditorPath));
       if (slot) openInlineEditor(slot, activeEditorPath);
@@ -307,33 +427,33 @@ function renderNode(node, depth, parentPath) {
             : node.valueType;
       valueHtml = `<span class="tree-colon">:</span><span class="tree-value ${cls}">${escHtml(displayVal)}</span>`;
       if (node.isMasked) {
-         valueHtml += ` <button class="btn btn-ghost btn-sm" onclick="toggleReveal('${escAttr(fullPath)}',event)"
+         valueHtml += ` <button class="btn btn-ghost btn-sm" onclick="toggleReveal('${escHandlerArg(fullPath)}',event)"
                 style="padding:1px 5px;font-size:11px">${isRevealed ? '🙈 hide' : '👁 reveal'}</button>`;
       }
    }
 
    const toggleHtml = isExpandable
-      ? `<span class="tree-toggle" onclick="toggleExpand('${escAttr(fullPath)}',event)">${isExpanded ? '▾' : '▸'}</span>`
+      ? `<span class="tree-toggle" onclick="toggleExpand('${escHandlerArg(fullPath)}',event)">${isExpanded ? '▾' : '▸'}</span>`
       : `<span class="tree-toggle"></span>`;
 
-   const rowClick = isExpandable ? `onclick="toggleExpand('${escAttr(fullPath)}',event)"` : '';
+   const rowClick = isExpandable ? `onclick="toggleExpand('${escHandlerArg(fullPath)}',event)"` : '';
 
    let actions = '';
    if (!window.READONLY) {
       if (isArr) {
          actions = `<span class="row-actions">
-            <button class="btn btn-secondary btn-sm" onclick="promptAppendArrayItem('${escAttr(fullPath)}',event)" title="Append item">+ item</button>
-            <button class="btn btn-danger btn-sm"    onclick="confirmDelete('${escAttr(fullPath)}',event)" title="Delete array">✕</button>
+            <button class="btn btn-secondary btn-sm" onclick="promptAppendArrayItem('${escHandlerArg(fullPath)}',event)" title="Append item">+ item</button>
+            <button class="btn btn-danger btn-sm"    onclick="confirmDelete('${escHandlerArg(fullPath)}',event)" title="Delete array" aria-label="Delete array">✕</button>
          </span>`;
       } else if (isArrItem) {
          const parentArr = parentPath;
          const idx = node.arrayIndex ?? parseInt(node.key, 10);
          actions = `<span class="row-actions">
-            <button class="btn btn-danger btn-sm" onclick="confirmDeleteArrayItem('${escAttr(parentArr)}',${idx},event)" title="Remove item">✕</button>
+            <button class="btn btn-danger btn-sm" onclick="confirmDeleteArrayItem('${escHandlerArg(parentArr)}',${idx},event)" title="Remove item" aria-label="Remove item">✕</button>
          </span>`;
       } else {
          actions = `<span class="row-actions">
-            <button class="btn btn-danger btn-sm" onclick="confirmDelete('${escAttr(fullPath)}',event)">✕</button>
+            <button class="btn btn-danger btn-sm" onclick="confirmDelete('${escHandlerArg(fullPath)}',event)" title="Delete key" aria-label="Delete key">✕</button>
          </span>`;
       }
    }
@@ -348,16 +468,16 @@ function renderNode(node, depth, parentPath) {
    } else if (isArr && isExpanded && (!node.children || node.children.length === 0)) {
       if (!window.READONLY) {
          childHtml = `<div style="padding-left:${8 + (depth + 1) * 20}px;padding-top:4px">
-            <button class="btn btn-secondary btn-sm" onclick="promptAppendArrayItem('${escAttr(fullPath)}',event)">+ Add first item</button>
+            <button class="btn btn-secondary btn-sm" onclick="promptAppendArrayItem('${escHandlerArg(fullPath)}',event)">+ Add first item</button>
          </div>`;
       }
    }
 
    const canEdit = !window.READONLY && !isArr && !(isObj && isArrItem);
-   const dblClick = canEdit ? `ondblclick="startEdit('${escAttr(fullPath)}',${isObj || isArrItem && node.valueType === 'object'},event)"` : '';
+   const dblClick = canEdit ? `ondblclick="startEdit('${escHandlerArg(fullPath)}',${isObj || isArrItem && node.valueType === 'object'},event)"` : '';
 
    return `<div class="tree-node">
-            <div class="tree-row" style="padding-left:${8 + indent}px;cursor:${window.READONLY ? 'default' : 'pointer'}" ${rowClick} ${dblClick}
+            <div class="tree-row" role="treeitem" tabindex="-1" data-path="${escAttr(fullPath)}" aria-level="${depth + 1}" ${isExpandable ? 'aria-expanded="' + isExpanded + '"' : ''} style="padding-left:${8 + indent}px;cursor:${window.READONLY ? 'default' : 'pointer'}" ${rowClick} ${dblClick}
               title="${canEdit ? 'Double-click to edit' : ''}">
               ${toggleHtml}
               <span class="tree-key">${escHtml(node.key)}</span>
@@ -381,6 +501,7 @@ function toggleExpand(fullPath, e) {
    e.stopPropagation();
    if (expandedPaths.has(fullPath)) expandedPaths.delete(fullPath); else expandedPaths.add(fullPath);
    renderTree();
+   focusPath(fullPath);
 }
 
 async function toggleReveal(fullPath, e) {
@@ -459,12 +580,12 @@ function openInlineEditor(slot, fullPath) {
         ${isMultiline
          ? `<textarea class="inline-input" id="${inputId}" rows="3"
                style="resize:vertical;width:100%;min-height:60px"
-               onkeydown="handleEditKeyTextarea(event,'${escAttr(fullPath)}')">${escHtml(prefill)}</textarea>`
+               onkeydown="handleEditKeyTextarea(event,'${escHandlerArg(fullPath)}')">${escHtml(prefill)}</textarea>`
          : `<input class="inline-input" id="${inputId}" value="${escAttr(prefill)}"
                placeholder="${entry?.valueType === 'null' ? 'null' : ''}"
-               onkeydown="handleEditKey(event,'${escAttr(fullPath)}')" />`
+               onkeydown="handleEditKey(event,'${escHandlerArg(fullPath)}')" />`
       }
-        <button class="btn btn-primary btn-sm" onclick="_actionTaken=true;submitEdit('${escAttr(fullPath)}')">Save</button>
+        <button class="btn btn-primary btn-sm" onclick="_actionTaken=true;submitEdit('${escHandlerArg(fullPath)}')">Save</button>
         <button class="btn btn-ghost btn-sm"   onclick="cancelEdit()">✕</button>
       </div>`;
    slot.classList.remove('hidden');
@@ -693,7 +814,7 @@ function getRawEditorContent() {
 function showMonacoFallback() {
    document.getElementById('monaco-editor-container').classList.add('hidden');
    document.getElementById('raw-editor-ta').classList.remove('hidden');
-   toast('Monaco Editor could not load from CDN — using basic editor.', 'warn', 6000);
+   toast('Monaco Editor could not initialize — using basic editor.', 'warn', 6000);
 }
 
 function updateMonacoStatusBadge(loaded) {
@@ -705,7 +826,7 @@ function updateMonacoStatusBadge(loaded) {
       badge.classList.add('monaco-loaded');
    } else {
       badge.textContent = '⚠ Basic editor';
-      badge.title = 'Monaco could not load from CDN';
+      badge.title = 'Monaco could not initialize';
       badge.classList.add('monaco-fallback');
    }
 }
@@ -729,26 +850,32 @@ function formatRaw() {
 
 async function saveRaw() {
    const content = getRawEditorContent();
-   const r = await api('PUT', `/files/${enc(currentFile.fileName)}/raw`, { content });
-   if (r.success) toast('Saved ✓', 'success');
-   else toast(r.error, 'error');
+   const result = await api('PUT', `/files/${enc(currentFile.fileName)}/raw`, { content });
+   if (result.success) {
+      lastSavedContent = content;
+      toast('Saved', 'success');
+      await validateCurrentFile();
+   } else toast(result.error, 'error');
 }
 
 // ── Editor mode switching ─────────────────────────────────────────────────
 function setEditorMode(mode) {
    editorMode = mode;
+   preference('mode', mode);
+   document.getElementById('key-path').hidden = true;
    activeEditorPath = null;
    document.getElementById('toggle-tree').classList.toggle('active', mode === 'tree');
    document.getElementById('toggle-raw').classList.toggle('active', mode === 'raw');
    document.getElementById('tree-view').classList.add('hidden');
    document.getElementById('raw-view').classList.add('hidden');
+   document.getElementsByClassName('search-wrap')[0].classList.toggle('hidden', mode === 'raw');
    if (currentFile) loadEntries();
 }
 
 // ── View switching ────────────────────────────────────────────────────────
 function setView(v) {
    currentView = v;
-   ['editor', 'swap', 'diff', 'guide'].forEach(id => {
+   ['editor', 'swap', 'diff', 'guide', 'tests'].forEach(id => {
       document.getElementById('view-' + id).classList.toggle('hidden', id !== v);
       const navEl = document.getElementById('nav-' + id);
       if (navEl) navEl.classList.toggle('active', id === v);
@@ -968,9 +1095,9 @@ async function loadBackupList() {
                 <span class="backup-date">${escHtml(date)}</span>
             </div>
             <div class="backup-item-actions">
-                <button class="btn btn-ghost btn-sm" title="Diff" onclick='showDiffModal("${name}")'>⊞</button>
-                <button class="btn btn-secondary btn-sm" title="Restore" onclick='confirmRestore("${name}")'>↩</button>
-                <button class="btn btn-danger btn-sm" title="Delete" onclick='confirmDeleteBackup("${name}")'>✕</button>
+                <button class="btn btn-ghost btn-sm" title="Diff" aria-label="Diff backup" onclick='showDiffModal("${name}")'>⊞</button>
+                <button class="btn btn-secondary btn-sm" title="Restore" aria-label="Restore backup" onclick='confirmRestore("${name}")'>↩</button>
+                <button class="btn btn-danger btn-sm" title="Delete" aria-label="Delete backup" onclick='confirmDeleteBackup("${name}")'>✕</button>
             </div>
         </div>`;
    }).join('');
@@ -1036,6 +1163,9 @@ function confirmRestore(backupName) {
       `Restore <strong>${escHtml(currentFile.fileName)}</strong> from backup <strong class="monospace">${escHtml(label)}</strong>?
         <br><br><span style="color:var(--yellow);font-size:12px">⚠ The current file will be backed up automatically before restoring.</span>`,
       async () => {
+         const list = document.getElementById('backup-list');
+         if (list) list.innerHTML = '<div class="loading-center" style="height:80px" role="status" aria-label="Restoring backup"><div class="spinner"></div></div>';
+         toast('Restoring backup…', 'warn', 1500);
          const r = await api('POST', `/files/${enc(currentFile.fileName)}/backup/restore`,
             { backupPath: backupName });
          if (r.success) {
@@ -1070,8 +1200,8 @@ async function showDiffModal(backupName) {
 
    const { current, backup } = r.data;
    let cur = {}, bak = {};
-   try { cur = flattenJson(JSON.parse(current)); } catch { }
-   try { bak = flattenJson(JSON.parse(backup)); } catch { }
+   try { cur = flattenJson(JSON.parse(stripJsonComments(current))); } catch { }
+   try { bak = flattenJson(JSON.parse(stripJsonComments(backup))); } catch { }
 
    const allKeys = [...new Set([...Object.keys(bak), ...Object.keys(cur)])].sort();
    let rows = '';
@@ -1153,10 +1283,14 @@ async function loadAuditLog() {
       return;
    }
 
+   // Keys must match the wire format: the API serialises AuditOperation with
+   // JsonStringEnumConverter(JsonNamingPolicy.CamelCase), so the values arrive
+   // camelCased ("add", "update", ...). PascalCase keys never matched, and
+   // every audit row silently fell back to the default colour.
    const opColor = {
-      Add: 'var(--green)', Update: 'var(--accent)', Delete: 'var(--red)',
-      Restore: 'var(--purple)', SaveRaw: 'var(--orange)',
-      AppendArrayItem: 'var(--green)', RemoveArrayItem: 'var(--red)'
+      add: 'var(--green)', update: 'var(--accent)', delete: 'var(--red)',
+      restore: 'var(--purple)', saveRaw: 'var(--orange)',
+      appendArrayItem: 'var(--green)', removeArrayItem: 'var(--red)'
    };
 
    // Group entries by keyPath
@@ -1185,7 +1319,7 @@ async function loadAuditLog() {
       }).join('');
 
       return `<div class="audit-group">
-         <div class="audit-group-header" onclick="toggleAuditGroup('${escAttr(id)}')">
+         <div class="audit-group-header" onclick="toggleAuditGroup('${escHandlerArg(id)}')">
             <span class="tree-toggle" id="${id}-tog">▸</span>
             <span class="audit-key monospace" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(keyPath)}</span>
             <span class="audit-ts" style="flex-shrink:0;margin-left:6px">${entries.length} change${entries.length > 1 ? 's' : ''}</span>
@@ -1202,6 +1336,27 @@ function toggleAuditGroup(id) {
    if (!el) return;
    el.classList.toggle('hidden');
    if (tog) tog.textContent = el.classList.contains('hidden') ? '▸' : '▾';
+}
+
+// ── Keyboard shortcut help (?) ────────────────────────────────────────────
+document.addEventListener('keydown', e => {
+   if (e.key !== '?' || e.ctrlKey || e.metaKey || e.altKey) return;
+   const t = e.target;
+   if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || (t.closest && t.closest('.monaco-editor')))) return;
+   e.preventDefault();
+   showShortcutHelp();
+});
+
+function showShortcutHelp() {
+   const rows = [
+      ['?', 'Show this help'],
+      ['Ctrl + S', 'Save (Raw JSON editor)'],
+      ['Shift + Alt + F', 'Format JSON (Raw JSON editor)'],
+      ['Enter', 'Save inline edit'],
+      ['Ctrl + Enter', 'Save multi-line inline edit'],
+      ['Escape', 'Cancel inline edit']
+   ].map(([k, d]) => `<tr><td style="padding:4px 12px 4px 0"><kbd class="monospace">${escHtml(k)}</kbd></td><td>${escHtml(d)}</td></tr>`).join('');
+   showModal('Keyboard shortcuts', `<table>${rows}</table>`, () => { });
 }
 
 // ── Right sidebar resizer ─────────────────────────────────────────────────
@@ -1232,6 +1387,84 @@ function toggleAuditGroup(id) {
    });
 })();
 
+// ── v1.3: Schema Validation ───────────────────────────────────────────────
+
+async function validateCurrentFile() {
+   const validatedFile = currentFile;
+   if (!currentFile) return;
+   const r = await api('GET', `/validate?file=${enc(currentFile.fileName)}`);
+   if (currentFile !== validatedFile) return;
+   schemaMessages.clear();
+   for (const v of (r?.success ? r.data : [])) {
+      const path = v.keyPath.replace(/^\$:?/, '');
+      schemaMessages.set(path, [schemaMessages.get(path), v.message].filter(Boolean).join('\n'));
+   }
+   updateRowHints();
+   const banner = document.getElementById('schema-violations');
+   if (!r || !r.success || !r.data.length) { banner.classList.add('hidden'); banner.innerHTML = ''; return; }
+   const items = r.data.map(v =>
+      `<span style="display:inline-flex;align-items:center;gap:6px;margin:2px 4px;
+            padding:2px 8px;border-radius:4px;font-size:12px;font-family:var(--font);
+            background:${v.severity === 'error' ? 'rgba(248,113,113,.15)' : 'rgba(251,191,36,.15)'};
+            border:1px solid ${v.severity === 'error' ? 'var(--red)' : 'var(--yellow)'};color:var(--text)">
+          <strong style="color:${v.severity === 'error' ? 'var(--red)' : 'var(--yellow)'}">${escHtml(v.keyword)}</strong>
+          <span style="color:var(--accent2)">${escHtml(v.keyPath)}</span>
+          — ${escHtml(v.message)}
+        </span>`
+   ).join('');
+   banner.innerHTML = `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <span style="font-size:12px;font-weight:600;color:var(--red);flex-shrink:0">⚠ Schema violations:</span>
+        ${items}
+        <button class="btn btn-ghost btn-sm" style="margin-left:auto" aria-label="Dismiss schema violations" onclick="document.getElementById('schema-violations').classList.add('hidden')">✕</button>
+    </div>`;
+   banner.classList.remove('hidden');
+}
+
+// Call validateCurrentFile() after loadEntries() completes — add at end of loadEntries:
+// await validateCurrentFile();
+
+// Also call it before saveRaw() writes — block save on errors:
+// (in saveRaw, check violations first)
+
+// ── v1.3: Assertion Runner ────────────────────────────────────────────────
+
+async function runAssertions() {
+   document.getElementById('tests-result').innerHTML =
+      '<div class="loading-center" style="height:80px"><div class="spinner"></div></div>';
+   document.getElementById('tests-no-tests').classList.add('hidden');
+   document.getElementById('tests-summary').textContent = '';
+
+   const r = await api('GET', '/assertions/run');
+   if (!r.success) { toast(r.error, 'error'); return; }
+
+   if (!r.hasTests || !r.data.length) {
+      document.getElementById('tests-result').innerHTML = '';
+      document.getElementById('tests-no-tests').classList.remove('hidden');
+      return;
+   }
+
+   const passed = r.data.filter(t => t.passed).length;
+   const total = r.data.length;
+   const allPass = passed === total;
+   document.getElementById('tests-summary').innerHTML =
+      `<span style="color:${allPass ? 'var(--green)' : 'var(--red)'}">
+            ${passed}/${total} passed
+        </span>`;
+
+   document.getElementById('tests-result').innerHTML = r.data.map(t => `
+        <div style="display:flex;align-items:flex-start;gap:10px;padding:10px 12px;
+            margin-bottom:6px;border-radius:6px;border:1px solid var(--border);
+            background:var(--bg2);border-left:3px solid ${t.passed ? 'var(--green)' : 'var(--red)'}">
+            <span style="font-size:16px;flex-shrink:0">${t.passed ? '✓' : '✕'}</span>
+            <div style="flex:1;min-width:0">
+                <div style="font-weight:600;font-size:13px;color:${t.passed ? 'var(--green)' : 'var(--red)'}">${escHtml(t.name)}</div>
+                ${t.description ? `<div style="font-size:12px;color:var(--text2);margin-top:2px">${escHtml(t.description)}</div>` : ''}
+                ${!t.passed && t.failureMessage ? `<div style="font-size:12px;color:var(--red);margin-top:4px;font-family:var(--font)">${escHtml(t.failureMessage)}</div>` : ''}
+            </div>
+            <span style="font-size:11px;color:var(--text2);flex-shrink:0">${t.elapsedMs}ms</span>
+        </div>`).join('');
+}
+
 // ── Helpers ───────────────────────────────────────────────────────────────
 function showEditorLoading(show) {
    document.getElementById('editor-loading').style.display = show ? 'flex' : 'none';
@@ -1244,6 +1477,7 @@ function toggleTheme() {
    const html = document.documentElement;
    const dark = html.getAttribute('data-theme') === 'dark';
    html.setAttribute('data-theme', dark ? 'light' : 'dark');
+   preference('theme', html.dataset.theme);
    document.querySelector('[onclick="toggleTheme()"]').textContent = dark ? '🌕' : '🌙';
    syncMonacoTheme();
 }
@@ -1253,6 +1487,26 @@ function toast(msg, type = 'success', dur = 3200) {
    const el = document.createElement('div');
    el.className = `toast ${type}`;
    el.innerHTML = `<span>${type === 'success' ? '✓' : type === 'error' ? '✕' : '⚠'}</span> <span>${escHtml(msg)}</span>`;
+   if (type === 'error') {
+      el.setAttribute('role', 'alert');
+      const copy = document.createElement('button');
+      copy.className = 'btn btn-secondary btn-sm';
+      copy.textContent = 'Copy error';
+      copy.onclick = async () => {
+         try {
+            await navigator.clipboard.writeText(String(msg));
+            copy.textContent = 'Copied';
+         } catch {
+            const range = document.createRange();
+            range.selectNodeContents(el.children[1]);
+            window.getSelection().removeAllRanges();
+            window.getSelection().addRange(range);
+            copy.textContent = 'Press Ctrl+C';
+         }
+      };
+      el.appendChild(copy);
+      dur = Math.max(dur, 10000);
+   }
    c.appendChild(el);
    setTimeout(() => el.remove(), dur);
 }
@@ -1263,8 +1517,30 @@ function showModal(title, body, onConfirm) {
    document.getElementById('modal-backdrop').classList.remove('hidden');
    document.getElementById('modal-confirm').onclick = async () => { closeModal(); await onConfirm(); };
 }
+
+function stripJsonComments(str) {
+   let result = '';
+   let i = 0;
+   let inString = false;
+   while (i < str.length) {
+      if (!inString && str[i] === '/' && str[i + 1] === '/') {
+         while (i < str.length && str[i] !== '\n') i++;
+      } else if (!inString && str[i] === '/' && str[i + 1] === '*') {
+         i += 2;
+         while (i < str.length && !(str[i] === '*' && str[i + 1] === '/')) i++;
+         i += 2;
+      } else {
+         if (str[i] === '"' && (i === 0 || str[i - 1] !== '\\')) inString = !inString;
+         result += str[i++];
+      }
+   }
+   return result;
+}
+
 function closeModal() { document.getElementById('modal-backdrop').classList.add('hidden'); }
 
 function enc(s) { return encodeURIComponent(s); }
 function escHtml(s) { return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
-function escAttr(s) { return String(s ?? '').replace(/'/g, "\\'").replace(/"/g, '&quot;'); }
+function escAttr(s) { return escHtml(s).replace(/\r/g, '&#13;').replace(/\n/g, '&#10;'); }
+// Inline handlers contain a single-quoted JS string inside an HTML attribute.
+function escHandlerArg(s) { return escAttr(JSON.stringify(String(s ?? '')).slice(1, -1).replace(/'/g, "\\'")); }

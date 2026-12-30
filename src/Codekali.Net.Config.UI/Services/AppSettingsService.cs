@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using Codekali.Net.Config.UI.Extensions;
 using Codekali.Net.Config.UI.Interfaces;
 using Codekali.Net.Config.UI.Models;
+using Codekali.Net.Config.UI.Models.Constants;
 using Microsoft.Extensions.Logging;
 
 namespace Codekali.Net.Config.UI.Services;
@@ -11,7 +12,7 @@ namespace Codekali.Net.Config.UI.Services;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Read path</b> — uses <see cref="JsonHelper"/> (<c>System.Text.Json</c>).
+/// <b>Read path</b> — uses <see cref="JsonPatchHelper"/> (<c>System.Text.Json</c>).
 /// Fast, allocation-efficient, no third-party dependency.
 /// </para>
 /// <para>
@@ -76,12 +77,12 @@ internal sealed class AppSettingsService(
             return OperationResult<IReadOnlyList<ConfigEntry>>.Failure(rawResult.Error!);
 
         // Read path: System.Text.Json — fast, no Newtonsoft dependency for reads.
-        var root = JsonHelper.ParseObject(rawResult.Value!);
+        var root = JsonPatchHelper.ParseObject(rawResult.Value!);
         if (root is null)
             return OperationResult<IReadOnlyList<ConfigEntry>>.Failure(
                 $"'{fileName}' does not contain a valid JSON object.");
 
-        var entries = JsonHelper.ToEntryTree(root, fileName, options.MaskSensitiveValues);
+        var entries = JsonPatchHelper.ToEntryTree(root, fileName, options.MaskSensitiveValues);
         return OperationResult<IReadOnlyList<ConfigEntry>>.Success(entries);
     }
 
@@ -91,7 +92,17 @@ internal sealed class AppSettingsService(
     {
         try
         {
-            var fullPath = repository.ResolvePath(fileName);
+            string fullPath;
+            try
+            {
+                fullPath = repository.ResolvePath(fileName);
+            }
+            catch (ArgumentException ex)
+            {
+                logger.LogWarning("Rejected read of '{FileName}': {Reason}", fileName, ex.Message);
+                return OperationResult<string>.Failure(ex.Message);
+            }
+
             if (!repository.FileExists(fullPath))
                 return OperationResult<string>.Failure($"File not found: {fileName}");
 
@@ -123,7 +134,7 @@ internal sealed class AppSettingsService(
             var (root, loadError) = await LoadRootForReadAsync(fileName, ct).ConfigureAwait(false);
             if (root is null) return OperationResult.Failure(loadError!);
 
-            if (JsonHelper.GetNode(root, keyPath) is not null)
+            if (JsonPatchHelper.GetNode(root, keyPath) is not null)
                 return OperationResult.Failure(
                     $"Key '{keyPath}' already exists in '{fileName}'. Use Update to change its value.");
 
@@ -159,11 +170,11 @@ internal sealed class AppSettingsService(
             var (root, loadError) = await LoadRootForReadAsync(fileName, ct).ConfigureAwait(false);
             if (root is null) return OperationResult.Failure(loadError!);
 
-            if (JsonHelper.GetNode(root, keyPath) is null)
+            if (JsonPatchHelper.GetNode(root, keyPath) is null)
                 return OperationResult.Failure(
                     $"Key '{keyPath}' does not exist in '{fileName}'. Use Add to create it.");
 
-            var oldVal = JsonHelper.GetNode(root, keyPath)?.ToJsonString();
+            var oldVal = JsonPatchHelper.GetNode(root, keyPath)?.ToJsonString();
             if (oldVal is not null && oldVal.Equals(jsonValue)) return OperationResult.Success();
             var result = await PersistMutationAsync(
                 fileName,
@@ -197,11 +208,11 @@ internal sealed class AppSettingsService(
             var (root, loadError) = await LoadRootForReadAsync(fileName, ct).ConfigureAwait(false);
             if (root is null) return OperationResult.Failure(loadError!);
 
-            if (JsonHelper.GetNode(root, keyPath) is null)
+            if (JsonPatchHelper.GetNode(root, keyPath) is null)
                 return OperationResult.Failure(
                     $"Key '{keyPath}' does not exist in '{fileName}'.");
 
-            var oldVal = JsonHelper.GetNode(root, keyPath)?.ToJsonString();
+            var oldVal = JsonPatchHelper.GetNode(root, keyPath)?.ToJsonString();
             var result = await PersistMutationAsync(
                 fileName,
                 raw => JsonCommentPreservingWriter.RemoveKey(raw, keyPath),
@@ -238,12 +249,36 @@ internal sealed class AppSettingsService(
 
         try
         {
-            var fullPath = repository.ResolvePath(fileName);
+            string fullPath;
+            try
+            {
+                fullPath = repository.ResolvePath(fileName);
+            }
+            catch (ArgumentException ex)
+            {
+                logger.LogWarning("Rejected write to '{FileName}': {Reason}", fileName, ex.Message);
+                return OperationResult.Failure(ex.Message);
+            }
+
+            // Read existing content before overwriting so we can diff for audit.
+            string? oldRaw = null;
+            if (repository.FileExists(fullPath))
+                oldRaw = await repository.ReadAllTextAsync(fullPath, ct).ConfigureAwait(false);
 
             // Write the raw content verbatim — do NOT re-serialise.
-            // The user typed this; keep it exactly as authored.
-            await repository.WriteAllTextAsync(fullPath, rawJson, ct).ConfigureAwait(false);
-            await auditService.RecordAsync(fileName, AuditOperation.SaveRaw, "*", null, rawJson, ct);
+            try
+            {
+                await repository.WriteAllTextAsync(fullPath, rawJson, ct).ConfigureAwait(false);
+            }
+            catch (TimeoutException ex)
+            {
+                logger.LogWarning(ex, "Write conflict for {FileName}", fileName);
+                return OperationResult.Conflict(ex.Message);
+            }
+
+            // Audit each changed key individually (same granularity as tree-view edits).
+            await AuditRawSaveDiffAsync(fileName, oldRaw, rawJson, ct).ConfigureAwait(false);
+
             logger.LogInformation("Saved raw JSON to {FileName}", fileName);
             return OperationResult.Success();
         }
@@ -270,7 +305,16 @@ internal sealed class AppSettingsService(
         Func<string, string> mutate,
         CancellationToken ct)
     {
-        var fullPath = repository.ResolvePath(fileName);
+        string fullPath;
+        try
+        {
+            fullPath = repository.ResolvePath(fileName);
+        }
+        catch (ArgumentException ex)
+        {
+            logger.LogWarning("Rejected write to '{FileName}': {Reason}", fileName, ex.Message);
+            return OperationResult.Failure(ex.Message);
+        }
 
         if (!repository.FileExists(fullPath))
             return OperationResult.Failure($"File not found: {fileName}");
@@ -290,7 +334,18 @@ internal sealed class AppSettingsService(
             return OperationResult.Failure($"Failed to apply change: {ex.Message}");
         }
 
-        await repository.WriteAllTextAsync(fullPath, updated, ct).ConfigureAwait(false);
+        try
+        {
+            await repository.WriteAllTextAsync(fullPath, updated, ct).ConfigureAwait(false);
+        }
+        catch (TimeoutException ex)
+        {
+            // Another writer holds the per-file lock — surface as a transient conflict
+            // so the API layer can answer with HTTP 409 and a Retry-After header.
+            logger.LogWarning(ex, "Write conflict for {FileName}", fileName);
+            return OperationResult.Conflict(ex.Message);
+        }
+
         logger.LogInformation("Persisted changes to {FileName}", fileName);
         return OperationResult.Success();
     }
@@ -303,18 +358,57 @@ internal sealed class AppSettingsService(
     private async Task<(JsonObject? root, string? error)> LoadRootForReadAsync(
         string fileName, CancellationToken ct)
     {
-        var fullPath = repository.ResolvePath(fileName);
-        if (!repository.FileExists(fullPath))
-            return (null, $"File not found: {fileName}");
-
-        var raw = await repository.ReadAllTextAsync(fullPath, ct).ConfigureAwait(false);
-        var root = JsonHelper.ParseObject(raw);
-        if (root is null)
-            return (null, $"'{fileName}' does not contain a valid JSON object.");
-
-        return (root, null);
+        return await InternalHelpers.LoadRootForReadAsync(repository, fileName, ct, logger).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Diffs the old and new raw JSON and emits one audit entry per changed,
+    /// added, or deleted key — identical to what the tree-view inline editor
+    /// produces, so the audit log is consistent regardless of which editor was used.
+    /// Falls back to a single SaveRaw entry if either side cannot be parsed.
+    /// </summary>
+    private async Task AuditRawSaveDiffAsync(
+        string fileName, string? oldRaw, string newRaw, CancellationToken ct)
+    {
+        if (!options.EnableAuditLogging) return;   // skip parse work when auditing is off
+
+        // Parse both sides; fall back to the coarse SaveRaw entry on parse failure.
+        var newRoot = JsonPatchHelper.ParseObject(newRaw);
+        if (newRoot is null)
+        {
+            await auditService.RecordAsync(fileName, AuditOperation.SaveRaw, "*", null, newRaw, ct)
+                .ConfigureAwait(false);
+            return;
+        }
+
+        JsonObject? oldRoot = null;
+        if (!string.IsNullOrWhiteSpace(oldRaw))
+            oldRoot = JsonPatchHelper.ParseObject(oldRaw);
+
+        var newFlat = JsonPatchHelper.Flatten(newRoot, maskSensitive: false);
+        var oldFlat = oldRoot is not null
+            ? JsonPatchHelper.Flatten(oldRoot, maskSensitive: false)
+            : new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+
+        // Keys added or updated
+        foreach (var (key, newVal) in newFlat)
+        {
+            oldFlat.TryGetValue(key, out var oldVal);
+            if (oldVal == newVal) continue;   // unchanged
+
+            var op = oldFlat.ContainsKey(key) ? AuditOperation.Update : AuditOperation.Add;
+            await auditService.RecordAsync(fileName, op, key, oldVal, newVal, ct)
+                .ConfigureAwait(false);
+        }
+
+        // Keys deleted
+        foreach (var (key, oldVal) in oldFlat)
+        {
+            if (!newFlat.ContainsKey(key))
+                await auditService.RecordAsync(fileName, AuditOperation.Delete, key, oldVal, null, ct)
+                    .ConfigureAwait(false);
+        }
+    }
 
     /// <inheritdoc/>
     public async Task<OperationResult> AppendArrayItemAsync(
@@ -326,7 +420,7 @@ internal sealed class AppSettingsService(
             var (root, loadError) = await LoadRootForReadAsync(fileName, ct).ConfigureAwait(false);
             if (root is null) return OperationResult.Failure(loadError!);
 
-            var existing = JsonHelper.GetNode(root, keyPath);
+            var existing = JsonPatchHelper.GetNode(root, keyPath);
             if (existing is not null && existing is not System.Text.Json.Nodes.JsonArray)
                 return OperationResult.Failure(
                     $"'{keyPath}' already exists and is not an array. Use Update to replace it.");
@@ -358,7 +452,7 @@ internal sealed class AppSettingsService(
             var (root, loadError) = await LoadRootForReadAsync(fileName, ct).ConfigureAwait(false);
             if (root is null) return OperationResult.Failure(loadError!);
 
-            var existing = JsonHelper.GetNode(root, keyPath);
+            var existing = JsonPatchHelper.GetNode(root, keyPath);
             if (existing is null)
                 return OperationResult.Failure($"Key '{keyPath}' not found.");
             if (existing is not System.Text.Json.Nodes.JsonArray arr)
@@ -367,7 +461,7 @@ internal sealed class AppSettingsService(
                 return OperationResult.Failure(
                     $"Index {index} is out of range (array has {arr.Count} items).");
 
-            var oldVal = JsonHelper.GetNode(root, keyPath)?.ToJsonString();
+            var oldVal = JsonPatchHelper.GetNode(root, keyPath)?.ToJsonString();
             var result = await PersistMutationAsync(fileName, raw =>
             {
                 var (result, error) = JsonCommentPreservingWriter.RemoveFromArray(raw, keyPath, index);
@@ -389,18 +483,6 @@ internal sealed class AppSettingsService(
 
     private static string ExtractEnvironment(string fileName)
     {
-        const string prefix = "appsettings.";
-        const string suffix = ".json";
-
-        if (!fileName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-            return "Unknown";
-
-        var middle = fileName[prefix.Length..];
-        if (middle.Equals(suffix.TrimStart('.'), StringComparison.OrdinalIgnoreCase))
-            return "Base";
-
-        return middle.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
-            ? middle[..^suffix.Length]
-            : middle;
+        return InternalHelpers.ExtractEnvironment(fileName);
     }
 }

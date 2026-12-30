@@ -4,7 +4,8 @@ namespace Codekali.Net.Config.UI.Interfaces;
 
 /// <summary>
 /// Provides CRUD operations over appsettings JSON files.
-/// All write operations automatically trigger a backup via <see cref="IBackupService"/> before modifying the file.
+/// Writes are not backed up automatically; users may trigger backups explicitly
+/// via <see cref="IBackupService"/> (the 💾 Backup button in the UI).
 /// </summary>
 public interface IAppSettingsService
 {

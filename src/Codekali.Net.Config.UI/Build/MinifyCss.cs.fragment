@@ -1,0 +1,5 @@
+var css = File.ReadAllText(InputFile);
+var result = System.Text.RegularExpressions.Regex.Replace(css, @"/\*[\s\S]*?\*/", "");
+result = System.Text.RegularExpressions.Regex.Replace(result, @"\s*([{};,])\s*", "$1");
+result = System.Text.RegularExpressions.Regex.Replace(result, @"\s{2,}", " ").Trim();
+File.WriteAllText(OutputFile, result);

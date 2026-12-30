@@ -3,10 +3,11 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="../../icons/favicon.ico" type="image/x-icon">
     <title>Config UI — Codekali</title>
     <link rel="stylesheet" href="__CONFIG_UI_PATH_PREFIX__/css/NetConfigUI.css">
     <link rel="stylesheet" data-name="vs/editor/editor.main"
-          href="https://cdn.jsdelivr.net/npm/monaco-editor@0.47.0/min/vs/editor/editor.main.css">
+          href="__CONFIG_UI_PATH_PREFIX__/vs/editor/editor.main.css">
 </head>
 <body>
     <div class="app">
@@ -15,7 +16,7 @@
             <span class="header-badge" id="env-badge">dev</span>
             <span class="ro-badge hidden" id="readonly-badge">READ ONLY</span>
             <div class="header-actions">
-                <button class="btn btn-ghost btn-sm" title="Toggle theme" onclick="toggleTheme()">🌙</button>
+                <button class="btn btn-ghost btn-sm" title="Toggle theme" aria-label="Toggle theme" onclick="toggleTheme()">🌙</button>
                 <a class="btn btn-ghost btn-sm" href="https://github.com/Codekali" target="_blank">GitHub</a>
             </div>
         </header>
@@ -30,11 +31,7 @@
                     <div class="nav-item active" id="nav-editor" onclick="setView('editor')"><span class="nav-icon">📝</span> Editor</div>
                     <div class="nav-item" id="nav-swap" onclick="setView('swap')"><span class="nav-icon">⇄</span> Move / Copy</div>
                     <div class="nav-item" id="nav-diff" onclick="setView('diff')"><span class="nav-icon">⊞</span> Compare</div>
-                    <!--
-                        Fix #2 — Guide is a first-class view in the nav.
-                        It is accessible at any time regardless of whether a file is selected,
-                        and is completely decoupled from the editor toolbar.
-                    -->
+                    <div class="nav-item" id="nav-tests" onclick="setView('tests')"><span class="nav-icon">🧪</span> Tests</div>
                     <div class="nav-item" id="nav-guide" onclick="setView('guide')"><span class="nav-icon">📖</span> Guide</div>
                 </nav>
             </aside>
@@ -42,29 +39,29 @@
             <div class="workspace">
                 <div class="content">
                     <!--
-            Fix #2 — Toolbar visibility.
-            Both toolbar rows start hidden (class="hidden").
-            They are shown ONLY by selectFile() — i.e. only after an
-            appsettings file has been chosen from the sidebar.
-            setView() never touches the toolbar visibility directly;
-            when switching away from the editor the toolbar rows remain
-            in whatever state they were last set to, but the editor panel
-            itself is hidden so they are invisible anyway.
-            When setView('editor') is called with no currentFile the rows
-            stay hidden — the user sees the clean #editor-no-file state.
-        -->
+        Fix #2 — Toolbar visibility.
+        Both toolbar rows start hidden (class="hidden").
+        They are shown ONLY by selectFile() — i.e. only after an
+        appsettings file has been chosen from the sidebar.
+        setView() never touches the toolbar visibility directly;
+        when switching away from the editor the toolbar rows remain
+        in whatever state they were last set to, but the editor panel
+        itself is hidden so they are invisible anyway.
+        When setView('editor') is called with no currentFile the rows
+        stay hidden — the user sees the clean #editor-no-file state.
+    -->
                     <div class="toolbar" id="main-toolbar">
                         <div class="toolbar-row toolbar-row-1 hidden" id="editor-toolbar-row1">
                             <span class="toolbar-title" id="toolbar-title"></span>
                             <div class="toolbar-sep"></div>
                             <div style="display:flex;gap:8px;align-items:center">
-                                <div class="toggle-group">
-                                    <button class="toggle-btn active" id="toggle-tree" onclick="setEditorMode('tree')">Tree</button>
-                                    <button class="toggle-btn" id="toggle-raw" onclick="setEditorMode('raw')">Raw JSON</button>
-                                </div>
                                 <div class="search-wrap">
                                     <span class="icon">🔍</span>
                                     <input class="search-input" id="search-input" placeholder="Search keys…" oninput="onSearch()" />
+                                </div>
+                                <div class="toggle-group">
+                                    <button class="toggle-btn active" id="toggle-tree" onclick="setEditorMode('tree')">Tree</button>
+                                    <button class="toggle-btn" id="toggle-raw" onclick="setEditorMode('raw')">Raw JSON</button>
                                 </div>
                             </div>
                         </div>
@@ -88,7 +85,7 @@
                     </div>
 
                     <!-- Add Key Form -->
-                    <div id="add-form" class="hidden" style="padding:10px 16px;background:var(--bg2);border-bottom:1px solid var(--border)">    
+                    <div id="add-form" class="hidden" style="padding:10px 16px;background:var(--bg2);border-bottom:1px solid var(--border)">
                         <div class="form-row">
                             <div class="form-field">
                                 <span class="field-label">Key Path (colon-separated)</span>
@@ -104,16 +101,10 @@
                     </div>
 
                     <!-- ══════════════════════════════════════════════════════
-             EDITOR VIEW
-        ══════════════════════════════════════════════════════ -->
+                         EDITOR VIEW
+                    ══════════════════════════════════════════════════════ -->
                     <div class="panel" id="view-editor">
 
-                        <!--
-                Fix #2 — Clean "no file" landing state.
-                Shown when the Editor nav item is active but no file has
-                been selected yet. Contains a brief prompt and a link to
-                the Guide view. No toolbar controls are shown here.
-            -->
                         <div id="editor-no-file" class="no-file-state">
                             <div class="no-file-inner">
                                 <div class="no-file-icon">⚙</div>
@@ -138,8 +129,24 @@
                             <span class="text-muted" style="font-size:13px">Loading…</span>
                         </div>
 
+                        <!-- Schema violations banner — shown after validate call -->
+                        <div id="schema-violations" class="hidden" style="padding:8px 16px;background:var(--bg2);border-bottom:2px solid var(--red);flex-shrink:0"></div>
+
+                        <!-- IOptions reload warning banner — shown when ShowReloadWarning is enabled -->
+                        <div id="reload-warning-banner" class="hidden" role="alert"
+                             style="padding:8px 16px;background:var(--bg2);border-bottom:2px solid var(--yellow);flex-shrink:0;display:none;align-items:center;gap:8px">
+                            <span style="font-size:12px;color:var(--text)">
+                                ⚠ Changes require <code>IOptionsSnapshot&lt;T&gt;</code> or <code>IOptionsMonitor&lt;T&gt;</code>
+                                to take effect without a restart — plain <code>IOptions&lt;T&gt;</code> is a startup snapshot.
+                            </span>
+                            <button class="btn btn-ghost btn-sm" style="margin-left:auto"
+                                    aria-label="Dismiss reload warning"
+                                    onclick="dismissReloadWarning()">✕</button>
+                        </div>
+
                         <!-- Tree view -->
-                        <div id="tree-view" class="tree hidden"></div>
+                        <nav id="key-path" aria-label="Configuration key path" hidden></nav>
+                        <div id="tree-view" role="tree" aria-label="Configuration keys" class="tree hidden"></div>
 
                         <!-- Raw / Monaco view -->
                         <div id="raw-view" class="raw-editor-wrap hidden">
@@ -156,8 +163,8 @@
                     </div>
 
                     <!-- ══════════════════════════════════════════════════════
-             GUIDE VIEW  — dedicated, always accessible
-        ══════════════════════════════════════════════════════ -->
+                         GUIDE VIEW  — dedicated, always accessible
+                    ══════════════════════════════════════════════════════ -->
                     <div class="panel hidden" id="view-guide">
                         <div class="welcome-wrap">
 
@@ -232,8 +239,8 @@
                     </div>
 
                     <!-- ══════════════════════════════════════════════════════
-             SWAP VIEW
-        ══════════════════════════════════════════════════════ -->
+                         SWAP VIEW
+                    ══════════════════════════════════════════════════════ -->
                     <div class="panel hidden" id="view-swap">
                         <div class="swap-panel">
                             <div class="card">
@@ -271,8 +278,8 @@
                     </div>
 
                     <!-- ══════════════════════════════════════════════════════
-             DIFF VIEW
-        ══════════════════════════════════════════════════════ -->
+                         DIFF VIEW
+                    ══════════════════════════════════════════════════════ -->
                     <div class="panel hidden" id="view-diff">
                         <div class="diff-controls">
                             <div class="form-field">
@@ -287,7 +294,22 @@
                         </div>
                         <div id="diff-result"></div>
                     </div>
-
+                    
+                    <!-- ══════════════════════════════════════════════════════
+                         TESTS VIEW 
+                    ══════════════════════════════════════════════════════ -->
+                    <div class="panel hidden" id="view-tests">
+                        <div style="display:flex;align-items:center;gap:10px;margin-bottom:16px">
+                            <button class="btn btn-primary" onclick="runAssertions()">▶ Run All Tests</button>
+                            <span id="tests-summary" style="font-size:13px;color:var(--text2)"></span>
+                        </div>
+                        <div id="tests-result"></div>
+                        <div id="tests-no-tests" class="hidden" style="color:var(--text2);font-size:13px;padding:16px;line-height:1.8">
+                            No configuration tests registered.<br>
+                            Implement <code>IConfigurationTest</code> and register it in DI:<br>
+                            <code>builder.Services.AddSingleton&lt;IConfigurationTest, MyTests&gt;();</code>
+                        </div>
+                    </div>
                 </div>
 
                 <!-- RIGHT SIDEBAR -->
@@ -296,7 +318,7 @@
                     <div class="right-sidebar-inner">
                         <div class="right-sidebar-header">
                             <span id="rs-file-label" class="rs-file-label">—</span>
-                            <button class="btn btn-ghost btn-sm" onclick="closeRightSidebar()" title="Close">✕</button>
+                            <button class="btn btn-ghost btn-sm" onclick="closeRightSidebar()" title="Close" aria-label="Close panel">✕</button>
                         </div>
                         <div class="rs-tabs">
                             <button class="rs-tab active" id="rs-tab-backups" onclick="setRsTab('backups')">💾 Backups</button>
@@ -307,7 +329,7 @@
                         <div class="rs-panel" id="rs-panel-backups">
                             <div class="rs-actions">
                                 <button class="btn btn-warn btn-sm" onclick="promptNamedBackup()">+ New Backup</button>
-                                <button class="btn btn-ghost btn-sm" onclick="loadRightSidebar()">↻</button>
+                                <button class="btn btn-ghost btn-sm" onclick="loadRightSidebar()" title="Refresh backups" aria-label="Refresh backups">↻</button>
                             </div>
                             <div id="backup-list" class="rs-list">
                                 <div class="rs-empty">No backups yet.</div>
@@ -346,13 +368,27 @@
         window.CONFIG_UI_API_BASE = '__CONFIG_UI_PATH_PREFIX__/api';
         window.READONLY = '__CONFIG_UI_READONLY__' === 'true';
         window.AUDIT_ENABLED = '__CONFIG_UI_AUDIT_ENABLED__' === 'true';
+        window.SHOW_RELOAD_WARNING = '__CONFIG_UI_SHOW_RELOAD_WARNING__' === 'true';
+        window.CONFIG_UI_CSRF_HEADER = '__CONFIG_UI_CSRF_HEADER__';
+        window.CONFIG_UI_CSRF_TOKEN = '__CONFIG_UI_CSRF_TOKEN__';
+        window.CONFIG_UI_ACCESS_TOKEN = '__CONFIG_UI_ACCESS_TOKEN__';
     </script>
-    <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.47.0/min/vs/loader.js"></script>
+    <script src="__CONFIG_UI_PATH_PREFIX__/vs/loader.js"></script>
     <script>
-        require.config({ paths: { vs: 'https://cdn.jsdelivr.net/npm/monaco-editor@0.47.0/min/vs' } });
+        require.config({ paths: { vs: '__CONFIG_UI_PATH_PREFIX__/vs' } });
+        // Monaco runs its language services in web workers. Every worker is
+        // started from the same bootstrap script (workerMain.js), which then
+        // loads the language-specific module over AMD. The bootstrap resolves
+        // its own modules relative to its own URL, so the bundled copy under
+        // the app's path prefix is used — the UI never talks to a CDN.
+        window.MonacoEnvironment = {
+            getWorkerUrl: function () {
+                return '__CONFIG_UI_PATH_PREFIX__/vs/base/worker/workerMain.js';
+            }
+        };
         window.monacoReady = new Promise((resolve, reject) => {
             require(['vs/editor/editor.main'], function (m) { resolve(m); },
-                function (e) { console.warn('[ConfigUI] Monaco CDN failed — fallback active.', e); reject(e); });
+                function (e) { console.warn('[ConfigUI] Monaco failed to load — fallback active.', e); reject(e); });
         });
     </script>
     <script type="text/javascript" src="__CONFIG_UI_PATH_PREFIX__/js/NetConfigUI.js"></script>

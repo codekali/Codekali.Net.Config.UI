@@ -1,8 +1,7 @@
 using Codekali.Net.Config.UI.Models;
-#if NET8_0_OR_GREATER
 using Microsoft.AspNetCore.Authorization;
-#endif
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
@@ -25,7 +24,9 @@ internal sealed class ConfigUIMiddleware(
         var path = context.Request.Path.Value ?? string.Empty;
 
         // Pass through requests that are not under our path prefix.
-        if (!path.StartsWith(options.PathPrefix, StringComparison.OrdinalIgnoreCase))
+        if (!path.StartsWith(options.PathPrefix, StringComparison.OrdinalIgnoreCase)
+            || (path.Length > options.PathPrefix.Length && !options.PathPrefix.EndsWith('/')
+                && path[options.PathPrefix.Length] != '/'))
         {
             await next(context).ConfigureAwait(false);
             return;
@@ -44,7 +45,9 @@ internal sealed class ConfigUIMiddleware(
         // OR by its file extension (.css / .js / .ico / .png / .svg).
         // The HTML shell (/config-ui or /config-ui/) is intentionally excluded
         // here so that it remains behind the environment + token guards.
-        if (ConfigUIMiddlewareHelpers.IsStaticAsset(subPath))
+        if (!subPath.StartsWith("api/", StringComparison.OrdinalIgnoreCase)
+            && !subPath.Equals("index.html", StringComparison.OrdinalIgnoreCase)
+            && ConfigUIMiddlewareHelpers.IsStaticAsset(subPath))
         {
             await ConfigUIStaticHandler.ServeEmbeddedResourceAsync(context, subPath)
                 .ConfigureAwait(false);
@@ -59,33 +62,18 @@ internal sealed class ConfigUIMiddleware(
             return;
         }
 
-        // ── Token guard ────────────────────────────────────────────────────
-        //
-        // Only active when options.AccessToken is non-empty.
-        // A plain AddConfigUI() with no token configured skips this entirely.
-        if (!ConfigUIMiddlewareHelpers.IsAuthorised(context.Request, options))
+        // ── IP allow-list guard ────────────────────────────────────────────
+        // Applied after the environment gate so that a disallowed environment
+        // still returns a bare 404 without leaking any detail.
+        if (!ConfigUIMiddlewareHelpers.IsAllowedHost(context.Request, options))
         {
-            context.Response.StatusCode = 401;
-            await context.Response.WriteAsync(
-                "Unauthorized — supply the correct access token via the " +
-                "X-Config-Token request header or ?token= query parameter.",
-                context.RequestAborted).ConfigureAwait(false);
-            return;
-        }
-
-        // ── Read-only guard for mutations ──────────────────────────────────
-        if (options.ReadOnly && ConfigUIMiddlewareHelpers.IsMutationRequest(context.Request.Method))
-        {
-            context.Response.StatusCode = 403;
-            await ConfigUIMiddlewareHelpers.WriteJsonAsync(context,
-                new { error = "Config UI is in read-only mode." }).ConfigureAwait(false);
+            context.Response.StatusCode = 404;
             return;
         }
 
         // ── Authorization policy guard ─────────────────────────────────────────
         if (!string.IsNullOrWhiteSpace(options.AuthorizationPolicy))
         {
-        #if NET8_0_OR_GREATER
             var authService = context.RequestServices.GetService<IAuthorizationService>();
             if (authService is null)
             {
@@ -109,7 +97,38 @@ internal sealed class ConfigUIMiddleware(
                     context.RequestAborted).ConfigureAwait(false);
                 return;
             }
-        #endif
+        }
+
+        // ── Serve index shell before token check ──
+        // The page supplies the API token after any configured policy succeeds.
+        // All API calls it makes will still be authenticated via X-Config-Token header.
+        if (string.IsNullOrEmpty(subPath) || subPath.Equals("index.html", StringComparison.OrdinalIgnoreCase))
+        {
+            await configUIStaticHandler.ServeIndexHtmlAsync(context).ConfigureAwait(false);
+            return;
+        }
+
+        // ── Token guard ────────────────────────────────────────────────────
+        //
+        // Only active when options.AccessToken is non-empty.
+        // A plain AddConfigUI() with no token configured skips this entirely.
+        if (!ConfigUIMiddlewareHelpers.IsAuthorised(context.Request, options))
+        {
+            context.Response.StatusCode = 401;
+            await context.Response.WriteAsync(
+                "Unauthorized — supply the correct access token via the " +
+                "X-Config-Token request header.",
+                context.RequestAborted).ConfigureAwait(false);
+            return;
+        }
+
+        // ── Read-only guard for mutations ──────────────────────────────────
+        if (options.ReadOnly && ConfigUIMiddlewareHelpers.IsMutationRequest(context.Request.Method))
+        {
+            context.Response.StatusCode = 403;
+            await ConfigUIMiddlewareHelpers.WriteJsonAsync(context,
+                new { error = "Config UI is in read-only mode." }).ConfigureAwait(false);
+            return;
         }
 
         // ── Route ──────────────────────────────────────────────────────────
@@ -125,16 +144,21 @@ internal sealed class ConfigUIMiddleware(
         // ── API routes (/config-ui/api/*) ──
         if (subPath.StartsWith("api/", StringComparison.OrdinalIgnoreCase))
         {
-            await configUIApiHandler.HandleApiAsync(ctx, subPath[4..], method)
-                .ConfigureAwait(false);
-            return;
-        }
+            if (options.EnableAntiforgery && ConfigUIMiddlewareHelpers.IsMutationRequest(method))
+            {
+                var antiforgery = ctx.RequestServices.GetRequiredService<IAntiforgery>();
+                var header = ctx.RequestServices.GetRequiredService<Microsoft.Extensions.Options.IOptions<AntiforgeryOptions>>().Value.HeaderName;
+                if (string.IsNullOrEmpty(header) || !ctx.Request.Headers.ContainsKey(header)
+                    || !await antiforgery.IsRequestValidAsync(ctx).ConfigureAwait(false))
+                {
+                    ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+                    await ConfigUIMiddlewareHelpers.WriteJsonAsync(ctx,
+                        new { error = "Invalid antiforgery token. Reload the page and retry." }).ConfigureAwait(false);
+                    return;
+                }
+            }
 
-        // ── Hot-reload poll endpoint (/config-ui/api/hot-reload-status) ──
-        if (subPath.Equals("api/hot-reload-status", StringComparison.OrdinalIgnoreCase)
-            && method == "GET")
-        {
-            await configUIApiHandler.HandleApiAsync(ctx, "hot-reload-status", method)
+            await configUIApiHandler.HandleApiAsync(ctx, subPath[4..], method)
                 .ConfigureAwait(false);
             return;
         }

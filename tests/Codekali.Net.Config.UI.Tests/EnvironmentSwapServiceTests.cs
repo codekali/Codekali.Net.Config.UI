@@ -29,10 +29,11 @@ public class EnvironmentSwapServiceTests
         """;
 
     private static (EnvironmentSwapService svc, Mock<IConfigFileRepository> repo, Mock<IBackupService> backup)
-        BuildSut(string? sourceJson = null, string? targetJson = null)
+        BuildSut(string? sourceJson = null, string? targetJson = null, ConfigUIOptions? options = null)
     {
         var repo = new Mock<IConfigFileRepository>();
         var backup = new Mock<IBackupService>();
+        var opts = options ?? new ConfigUIOptions();
 
         repo.Setup(r => r.FileExists(It.IsAny<string>())).Returns(true);
         repo.Setup(r => r.ResolvePath(SourceFile)).Returns($"/config/{SourceFile}");
@@ -46,7 +47,7 @@ public class EnvironmentSwapServiceTests
               .ReturnsAsync(OperationResult<string>.Success("/backup/file.bak"));
 
         var svc = new EnvironmentSwapService(
-            repo.Object, backup.Object, NullLogger<EnvironmentSwapService>.Instance);
+            repo.Object, backup.Object, opts, NullLogger<EnvironmentSwapService>.Instance);
 
         return (svc, repo, backup);
     }
@@ -233,5 +234,35 @@ public class EnvironmentSwapServiceTests
 
         backup.Verify(b => b.CreateBackupAsync(SourceFile, It.IsAny<CancellationToken>()), Times.Once);
         backup.Verify(b => b.CreateBackupAsync(TargetFile, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    // ── ExecuteSwapAsync ── lock conflict ───────────────────────────────────
+
+    [Fact]
+    public async Task ExecuteSwap_WhenTargetIsLocked_ReturnsConflictInsteadOfThrowing()
+    {
+        var (svc, repo, _) = BuildSut();
+
+        // Another writer holds the per-file lock on the target.
+        repo.Setup(r => r.WriteAllTextAsync($"/config/{TargetFile}", It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("The file is locked by another write."));
+
+        var request = new SwapRequest
+        {
+            SourceFile = SourceFile,
+            TargetFile = TargetFile,
+            Keys = ["FeatureA"],
+            Operation = SwapOperation.Copy,
+            OverwriteExisting = true
+        };
+
+        var result = await svc.ExecuteSwapAsync(request);
+
+        // A conflict is a transient, retryable condition -- the API layer turns
+        // it into HTTP 409 with a Retry-After header. Letting it escape as an
+        // unhandled exception produced a 500 for a condition the client can
+        // simply retry.
+        result.IsSuccess.Should().BeFalse();
+        result.IsConflict.Should().BeTrue();
     }
 }

@@ -1,0 +1,56 @@
+name: Build
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+      - feature
+  pull_request:
+    branches:
+      - main
+      - develop
+
+jobs:
+  build-and-test:
+    # R-07: build and test across the .NET 8, 9 and 10 SDKs on both Linux and
+    # Windows, so an upcoming ASP.NET Core upgrade is caught before release.
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        dotnet-version: ['8.0.x', '9.0.x', '10.0.x']
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            ${{ matrix.dotnet-version }}
+            8.0.x
+
+      - name: Select matrix SDK
+        shell: pwsh
+        run: |
+          $sdkVersion = '${{ matrix.dotnet-version }}'.Replace('x', '100')
+          dotnet new globaljson --sdk-version $sdkVersion --roll-forward latestFeature
+          dotnet --version
+
+      - name: Restore dependencies
+        run: dotnet restore Codekali.Net.Config.UI.sln
+
+      - name: Build solution
+        run: dotnet build Codekali.Net.Config.UI.sln --configuration Release --no-restore
+
+      - name: Run unit tests
+        run: dotnet test tests/Codekali.Net.Config.UI.Tests/Codekali.Net.Config.UI.Tests.csproj --configuration Release --no-build --logger "trx;LogFileName=results.trx" --results-directory ./TestResults
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-${{ matrix.os }}-${{ matrix.dotnet-version }}
+          path: ./TestResults

@@ -1,0 +1,32 @@
+var source = File.ReadAllText(InputFile);
+var minified = source;
+
+try
+{
+    var settings = new NUglify.JavaScript.CodeSettings
+    {
+        MinifyCode = true,
+        PreserveFunctionNames = true,
+        RemoveUnneededCode = false,
+        ReorderScopeDeclarations = false,
+        AmdSupport = false
+    };
+
+    var result = NUglify.Uglify.Js(source, settings);
+
+    if (result.HasErrors)
+    {
+        var errors = string.Join("; ", result.Errors.Select(e => e.ToString()).ToArray());
+        throw new InvalidOperationException("NUglify reported errors: " + errors);
+    }
+
+    minified = result.Code;
+}
+catch (Exception ex)
+{
+    // Never fail the build over minification — fall back to the original.
+    minified = source;
+    Console.WriteLine("[ConfigUI] JS minification skipped: " + ex.Message);
+}
+
+File.WriteAllText(OutputFile, minified);

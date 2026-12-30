@@ -1,181 +1,43 @@
 # Codekali.Net.Config.UI
 
-> A plug-and-play .NET library that provides a browser-based GUI for managing `appsettings.json` configuration files across environments in any .NET solution.
+Manage ASP.NET Core `appsettings.json` files in the browser. Edit keys in a tree or Monaco, compare environments, restore backups, inspect audit entries and run configuration checks. Monaco runs from embedded assets.
 
----
+## Version 2.0.0
 
-## ✨ Features
+This release combines the work since 1.3.2. It includes a bundled editor, keyboard navigation, breadcrumbs, schema hints, saved preferences, safer configuration writes and daily audit archives.
 
-- 📂 **Auto-detect** all `appsettings*.json` files at runtime
-- 🌳 **Tree view** — expand, edit, add, delete inline with full array support
-- 🔢 **Array editing** — expand arrays, append items, remove items by index
-- ✏️ **Raw JSON editor** powered by Monaco (VS Code engine) with syntax highlighting, bracket matching, and `Ctrl+S` to save
-- 💬 **Comment preservation** — `//` and `/* */` comments survive every save
-- ⇄ **Move / Copy** configuration keys between environment files
-- ⊞ **Side-by-side diff** comparing any two environment files
-- 🔄 **Hot reload detection** — banner notification when a file changes externally
-- 💾 **Never auto-saves** — all changes require an explicit save action
-- 🔒 **Sensitive value masking** (`password`, `secret`, `token`, `apikey`)
-- 🌙 **Dark / Light mode** toggle
-- 🔄 **Hot reload detection** — banner notification when a file changes externally
-- 💾 **Timestamped backups** — automatic backup files with version prefixes (e.g., `appsettings.json.v1.2.1.20240601T1530.bak`)
-- 📋 **Audit logs** — track all changes to appsettings files, including raw JSON saves
-- 🔐 **Development-only** by default — optional access token or ASP.NET Core Authorization policy
+**Compatibility change.** The package now ships only a `net8.0` assembly. Applications using the .NET Standard 2.1 build should remain on 1.3.2 until they can upgrade. See [Upgrading from 1.3.2](src/Codekali.Net.Config.UI/docs/README.md#upgrading-from-132-to-200) for authentication, audit and API changes.
 
----
+## Try the sample
 
-## 🚀 Quick Start
+With the .NET 8 SDK and runtime installed, run these commands from the repository root.
 
-### 1. Install
-
-```bash
-dotnet add package Codekali.Net.Config.UI
+```sh
+dotnet build Codekali.Net.Config.UI.sln
+dotnet run --project samples/SampleWebApp --urls http://localhost:5100
 ```
 
-### 2. Register services
+Open [the sample editor](http://localhost:5100/config-ui) in Development. Use disposable settings when experimenting. Saves change the files in the configured directory.
+
+## Add to an application
+
+Install `Codekali.Net.Config.UI` version `2.0.0` and register it in `Program.cs`.
 
 ```csharp
-// Program.cs
-builder.Services.AddConfigUI();
-```
+using Codekali.Net.Config.UI.Extensions;
 
-### 3. Activate middleware
-```csharp
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddConfigUI(options => options.EnableAntiforgery = true);
+var app = builder.Build();
 app.UseConfigUI();
+app.Run();
 ```
 
-### 4. Open your browser
+The default allow-list is Development only. For shared hosts, use a named authorization policy and authenticate users before the middleware runs. The editor can read and change sensitive configuration.
 
-```
-https://localhost:{PORT-NO}/config-ui
-```
+## Project documentation
 
----
-
-## ⚙️ Configuration
-
-```csharp
-builder.Services.AddConfigUI(options =>
-{
-    options.PathPrefix            = "/config-ui";            // Configurable, defaults to "/config-ui"
-    options.AccessToken           = "your-secret-token";     // simple token auth
-    options.AuthorizationPolicy   = "ConfigUIAccess";         // or ASP.NET Core policy
-    options.AllowedEnvironments   = ["Development","Staging"];
-    options.MaskSensitiveValues   = true;
-    options.ReadOnly              = false;
-    options.EnableAutoToken       = false;                    // auto-generate token on first run
-    options.EnableHotReloadDetection = true;
-    options.ConfigDirectory       = null;                     // defaults to CWD
-    options.ShowReloadWarning     = true;
-    options.BackupVersionPrefix   = "v1";                     // optional version prefix for backup files
-    options.EnableAuditLogging    = true;   
-});
-```
-
-### Authorization policy example
-```csharp
-builder.Services.AddAuthorization(o =>
-    o.AddPolicy("ConfigUIAccess", p => p.RequireRole("Admin")));
-
-app.UseConfigUI();
-```
-
-### Auto token generation
-```csharp
-builder.Services.AddConfigUI(options => options.EnableAutoToken = true);
-// Token is generated on first run and written to Properties/launchSettings.json
-// as CONFIGUI_ACCESS_TOKEN. Subsequent runs load it from the environment variable.
-```
-
-### IOptions reload guidance
-
-> ⚠️ Changes written by the Config UI take effect at runtime only when consuming code uses `IOptionsSnapshot<T>` (per-request) or `IOptionsMonitor<T>` (singleton-safe) rather than `IOptions<T>` which snapshots at startup.
-
-Access token is checked via:
-- Header: `X-Config-Token: your-secret-token`
-- Query string: `?token=your-secret-token`
-
----
-
-## 🔐 Security
-
-The middleware returns **404** when accessed outside an allowed environment — it does not leak its existence. For production usage:
-
-- Set `AllowedEnvironments` explicitly
-- Always set an `AccessToken`
-- Consider putting the path behind a VPN or internal network
-
----
-
-## 📁 Project Structure
-
-```
-src/Codekali.Net.Config.UI/
-├── Middleware/         ConfigUIMiddleware.cs
-├── Services/           AppSettingsService, BackupService, EnvironmentSwapService
-│                       ConfigFileRepository, JsonHelper
-├── Interfaces/         IAppSettingsService, IBackupService,
-│                       IEnvironmentSwapService, IConfigFileRepository
-├── Models/             ConfigEntry, AppSettingsFile, SwapRequest,
-│                       OperationResult, ConfigUIOptions, DiffResult
-├── Extensions/         ServiceCollectionExtensions (AddConfigUI / UseConfigUI)
-└── UI/wwwroot/         index.html (embedded single-page UI)
-
-samples/SampleWebApp/   Reference project
-tests/                  xUnit + Moq + FluentAssertions
-```
-
----
-
-## 🛠 Development
-
-```bash
-# Build
-dotnet build
-
-# Run tests
-dotnet test
-
-# Run sample app
-cd samples/SampleWebApp
-dotnet run
-# → open https://localhost:5001/config-ui
-```
-
----
-
-## 📦 NuGet Targets
-
-| Target           | Notes                              |
-|------------------|------------------------------------|
-| `net8.0`         | Full ASP.NET Core FrameworkRef     |
-| `netstandard2.1` | Works with any compatible host     |
-
----
-
-## 📝 Version History
-
-### v1.2.1 ✨ (Latest)
-- 💾 **Timestamped backups** — backup files now include timestamp and optional version prefix, e.g. `appsettings.json.v1.2.1.20240601T1530.bak`
-- 📋 **Audit logs** — track changes to appsettings files, including raw JSON saves for full transparency
-
-### v1.1.6 ✨
-- 💬 Comment preservation — // and /* */ comments survive every save
-- ⇄ Move / Copy configuration keys between environment files
-- ⊞ Side-by-side diff comparing any two environment files
-- 🔄 Hot reload detection — banner notification when a file changes externally
-- 💾 Never auto-saves — all changes require an explicit save action
-- 🔒 **Sensitive value masking** — automatically mask sensitive values (e.g., passwords, API keys) in the UI
-- 🌙 **Dark / Light mode** toggle — switch between dark and light themes
-
-### v1.1.0
-- ✨ **Enhanced feature set** — refined UI/UX for config management
-- 🔧 **Improved stability** — better error handling and edge case coverage
-- 📚 **Better documentation** — clearer configuration and usage examples
-
-### v1.0.0
-- Initial release with core configuration UI features
-
----
-
-*Codekali.Net.Config.UI — github.com/Codekali*
+- [Package configuration, security and examples](src/Codekali.Net.Config.UI/docs/README.md)
+- [Release status and decisions](REVIEW_AND_RELEASE_PLAN.md)
+- [Folder guide](folder-guide.md)
+- [Contributing and testing](CONTRIBUTING.md)

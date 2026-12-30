@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+      - feature
+  pull_request:
+    branches:
+      - main
+      - develop
+
+jobs:
+  comment-preservation-check:
+    # R-03: verify that the comment-preserving writer does not strip developer
+    # comments. Runs the dedicated round-trip test suite and fails the build if
+    # the comment count of a saved file differs from the source.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+
+      - name: Select .NET 8 SDK
+        run: |
+          dotnet new globaljson --sdk-version 8.0.100 --roll-forward latestFeature
+          dotnet --version
+
+      - name: Restore dependencies
+        run: dotnet restore Codekali.Net.Config.UI.sln
+
+      - name: Comment preservation round-trip tests
+        run: |
+          dotnet test tests/Codekali.Net.Config.UI.Tests/Codekali.Net.Config.UI.Tests.csproj \
+            --configuration Release \
+            --filter "FullyQualifiedName~CommentPreservationIntegrationTests" \
+            --logger "console;verbosity=detailed"

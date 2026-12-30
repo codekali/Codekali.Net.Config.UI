@@ -1,5 +1,6 @@
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using Codekali.Net.Config.UI.Services;
 
 namespace Codekali.Net.Config.UI.Extensions;
 
@@ -144,7 +145,7 @@ internal static class JsonCommentPreservingWriter
         // value start reliably, regardless of the column offset.
         int lineBegin = LineStart(source, lineInfo.LineNumber);
 
-        int colon = source.IndexOf(':', lineBegin);
+        int colon = FindValueColon(source, lineBegin);
         if (colon < 0) return source;
 
         int valueStart = colon + 1;
@@ -196,15 +197,19 @@ internal static class JsonCommentPreservingWriter
     /// </summary>
     private static int LineStart(string source, int line)
     {
-        int current = 1;
-        int i = 0;
-        while (i < source.Length && current < line)
+        if (line <= 1) return 0;
+        var offsets = LineOffsets.GetValue(source, static text =>
         {
-            if (source[i] == '\n') current++;
-            i++;
-        }
-        return i;
+            var starts = new List<int> { 0 };
+            for (var i = text.IndexOf('\n'); i >= 0; i = text.IndexOf('\n', i + 1))
+                starts.Add(i + 1);
+            return starts.ToArray();
+        });
+        return line <= offsets.Length ? offsets[line - 1] : source.Length;
     }
+
+    // Weak keys keep offsets only while the immutable source is still in use.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<string, int[]> LineOffsets = new();
 
     // ── ADD: insert a new property line ───────────────────────────────────
 
@@ -357,13 +362,7 @@ internal static class JsonCommentPreservingWriter
     /// </summary>
     private static int LineColToOffset(string source, int line, int col)
     {
-        int currentLine = 1;
-        int i = 0;
-        while (i < source.Length && currentLine < line)
-        {
-            if (source[i] == '\n') currentLine++;
-            i++;
-        }
+        int i = LineStart(source, line);
         // col is 1-based; subtract 1 for the 0-based offset.
         return Math.Min(i + col - 1, source.Length);
     }
@@ -437,6 +436,29 @@ internal static class JsonCommentPreservingWriter
         }
 
         return source.Length;
+    }
+
+    /// <summary>
+    /// Finds the key/value separator <c>:</c> starting at <paramref name="from"/>,
+    /// ignoring any <c>:</c> characters inside quoted strings or comments
+    /// (e.g. <c>/* note: x */ "Url": "http://a"</c>). Returns -1 if not found.
+    /// </summary>
+    private static int FindValueColon(string source, int from)
+    {
+        int i = from;
+        while (i < source.Length)
+        {
+            char c = source[i];
+            if (c == '"') { i = SkipString(source, i); continue; }
+            if (c == '/' && i + 1 < source.Length)
+            {
+                if (source[i + 1] == '/') { i = SkipLineComment(source, i); continue; }
+                if (source[i + 1] == '*') { i = SkipBlockComment(source, i); continue; }
+            }
+            if (c == ':') return i;
+            i++;
+        }
+        return -1;
     }
 
     private static int SkipString(string s, int i)
@@ -596,7 +618,7 @@ internal static class JsonCommentPreservingWriter
     }
 
     private static string[] SplitPath(string path)
-        => path.Split(':', StringSplitOptions.RemoveEmptyEntries);
+        => InternalHelpers.SplitPath(path);
     // ── Array operations ──────────────────────────────────────────────────
 
     /// <summary>
@@ -634,12 +656,8 @@ internal static class JsonCommentPreservingWriter
 
         // Use string surgery to insert the new item before the closing ']'.
         var itemJson = newItem.ToString(Formatting.None);
-        var indentUnit = DetectIndentUnit(originalJson);
-        var depth = segments.Length + 1;          // array items are one deeper
-        var itemIndent = string.Concat(Enumerable.Repeat(indentUnit, depth));
-        var formatted = $"{itemIndent}{itemJson}";
 
-        return (InsertArrayItem(originalJson, keyPath, formatted), null);
+        return (InsertArrayItem(originalJson, keyPath, itemJson), null);
     }
 
     /// <summary>
@@ -673,7 +691,7 @@ internal static class JsonCommentPreservingWriter
     /// Inserts a formatted item line before the closing <c>]</c> of the array
     /// identified by <paramref name="keyPath"/> in <paramref name="source"/>.
     /// </summary>
-    private static string InsertArrayItem(string source, string keyPath, string formattedItem)
+    private static string InsertArrayItem(string source, string keyPath, string itemJson)
     {
         // Locate the array's '[' using the same key-scanning approach as FindOpenBrace.
         var segments = SplitPath(keyPath);
@@ -694,13 +712,55 @@ internal static class JsonCommentPreservingWriter
             insertAt--;
         insertAt++;
 
-        bool hasItems = arrToken.Count > 0;  // count was already incremented by Add
-        // The original array (before Add) had Count-1 items.
-        bool hadItemsBefore = arrToken.Count > 1;
-        string separator = hadItemsBefore ? "," : string.Empty;
-        string insertion = $"{separator}\n{formattedItem}\n";
+        // The array is re-parsed from the source, so its count is the number of
+        // items already present — the item being added is not in it yet. A
+        // separating comma is needed whenever the array is non-empty.
+        bool hadItems = arrToken.Count > 0;
+        string separator = hadItems ? "," : string.Empty;
+
+        // Indent the new item to match the items already in the array. When the
+        // array is empty, fall back to one indent unit deeper than the key.
+        string itemIndent = hadItems
+            ? DetectItemIndent(source, openBracket)
+            : string.Concat(Enumerable.Repeat(DetectIndentUnit(source), segments.Length + 1));
+
+        // Keep the closing bracket's own indentation: it sits on its own line
+        // after the last item, so re-use the whitespace that preceded it.
+        var tail = source[insertAt..(closeBracket - 1)];
+        int lastNewline = tail.LastIndexOf('\n');
+        string closingIndent = lastNewline >= 0 ? tail[(lastNewline + 1)..] : tail;
+
+        string insertion = $"{separator}\n{itemIndent}{itemJson}\n{closingIndent}";
 
         return source[..insertAt] + insertion + source[(closeBracket - 1)..];
+    }
+
+    /// <summary>
+    /// Returns the leading whitespace of the first item line inside the array
+    /// that starts at <paramref name="openBracket"/>, so a newly appended item
+    /// lines up with its siblings.
+    /// </summary>
+    private static string DetectItemIndent(string source, int openBracket)
+    {
+        int i = openBracket + 1;
+        while (i < source.Length)
+        {
+            char c = source[i];
+            if (c == ' ' || c == '\t') { i++; continue; }
+            if (c == '\r' || c == '\n')
+            {
+                // Move to the next line and measure its indentation.
+                int lineStart = i;
+                while (lineStart < source.Length && (source[lineStart] == '\r' || source[lineStart] == '\n'))
+                    lineStart++;
+                int indentEnd = lineStart;
+                while (indentEnd < source.Length && (source[indentEnd] == ' ' || source[indentEnd] == '\t'))
+                    indentEnd++;
+                return indentEnd > lineStart ? source[lineStart..indentEnd] : string.Empty;
+            }
+            break;
+        }
+        return string.Empty;
     }
 
     /// <summary>

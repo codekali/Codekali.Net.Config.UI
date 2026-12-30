@@ -8,7 +8,7 @@ namespace Codekali.Net.Config.UI.Services;
 /// Internal utility methods for JSON parsing, path resolution, and value classification.
 /// All methods are pure functions with no I/O side-effects.
 /// </summary>
-internal static class JsonHelper
+internal static class JsonPatchHelper
 {
     private static readonly JsonSerializerOptions _writeOptions = new() { WriteIndented = true };
 
@@ -47,6 +47,11 @@ internal static class JsonHelper
         catch (JsonException) { return null; }
     }
 
+    /// <summary>
+    /// Serializes a <see cref="JsonNode"/> to a compact JSON string with indentation.
+    /// </summary>
+    /// <param name="node">The JSON node to serialize.</param>
+    /// <returns>A JSON string representation of the node.</returns>
     public static string Serialize(JsonNode node) => node.ToJsonString(_writeOptions);
 
     /// <summary>
@@ -89,6 +94,13 @@ internal static class JsonHelper
         return current;
     }
 
+    /// <summary>
+    /// Sets a value at a colon-separated path on a <see cref="JsonObject"/>, creating intermediate objects as needed.
+    /// </summary>
+    /// <param name="root"></param>
+    /// <param name="path"></param>
+    /// <param name="value"></param>
+    /// <returns></returns>
     public static bool SetNode(JsonObject root, string path, JsonNode? value)
     {
         var segments = SplitPath(path);
@@ -109,6 +121,12 @@ internal static class JsonHelper
         return true;
     }
 
+    /// <summary>
+    /// Removes a value at a colon-separated path on a <see cref="JsonObject"/>.
+    /// </summary>
+    /// <param name="root"></param>
+    /// <param name="path"></param>
+    /// <returns></returns>
     public static bool RemoveNode(JsonObject root, string path)
     {
         var segments = SplitPath(path);
@@ -119,14 +137,25 @@ internal static class JsonHelper
 
     // ── Flatten (for diff/swap) ───────────────────────────────────────────
 
-    public static Dictionary<string, string?> Flatten(JsonObject root)
+    /// <summary>
+    /// Flattens a JSON object to a dictionary of colon-separated key paths to raw JSON values.
+    /// Array elements are emitted as individual entries with their numeric index appended to
+    /// the path (e.g. <c>CorsSettings:AllowedOrigins:0</c>).
+    /// </summary>
+    /// <param name="root">The root JSON object to flatten.</param>
+    /// <param name="maskSensitive">
+    /// When true, values whose key name matches a sensitive pattern are replaced with
+    /// <c>"***"</c>. Use for diff display; never for copy/move operations.
+    /// </param>
+    public static Dictionary<string, string?> Flatten(JsonObject root, bool maskSensitive = false)
     {
         var result = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
-        FlattenNode(root, string.Empty, result);
+        FlattenNode(root, string.Empty, result, maskSensitive);
         return result;
     }
 
-    private static void FlattenNode(JsonNode? node, string prefix, Dictionary<string, string?> result)
+    private static void FlattenNode(
+        JsonNode? node, string prefix, Dictionary<string, string?> result, bool maskSensitive)
     {
         switch (node)
         {
@@ -134,24 +163,44 @@ internal static class JsonHelper
                 foreach (var kvp in obj)
                 {
                     var key = string.IsNullOrEmpty(prefix) ? kvp.Key : $"{prefix}:{kvp.Key}";
-                    FlattenNode(kvp.Value, key, result);
+                    FlattenNode(kvp.Value, key, result, maskSensitive);
                 }
                 break;
 
             case JsonArray arr:
-                // Flatten array items by index so diff shows per-item changes.
-                for (int i = 0; i < arr.Count; i++)
-                    FlattenNode(arr[i], $"{prefix}:{i}", result);
+                // Emit each array element as a separate key with its numeric index.
+                // This enables test assertions like ContainsKey("CorsSettings:AllowedOrigins:0").
+                for (var i = 0; i < arr.Count; i++)
+                {
+                    var indexKey = $"{prefix}:{i}";
+                    var isSensitiveElem = maskSensitive && IsSensitiveKey(LastSegment(indexKey));
+                    result[indexKey] = isSensitiveElem ? "\"***\"" : arr[i]?.ToJsonString();
+                }
                 break;
 
             default:
-                result[prefix] = node?.ToJsonString();
+                var isSensitive = maskSensitive && IsSensitiveKey(LastSegment(prefix));
+                result[prefix] = isSensitive ? "\"***\"" : node?.ToJsonString();
                 break;
         }
     }
 
+    private static string LastSegment(string path)
+    {
+        if (string.IsNullOrEmpty(path)) return path;
+        var idx = path.LastIndexOf(':');
+        return idx < 0 ? path : path[(idx + 1)..];
+    }
+
     // ── Entry tree ────────────────────────────────────────────────────────
 
+    /// <summary>
+    /// Generates a hierarchical list of configuration entries from a JSON object.
+    /// </summary>
+    /// <param name="root">The JSON object containing key-value pairs to convert.</param>
+    /// <param name="sourceFile">The name of the source file associated with the JSON object.</param>
+    /// <param name="maskSensitive">true to mask sensitive information in the entries; otherwise, false.</param>
+    /// <returns>A list of configuration entries representing the JSON object.</returns>
     public static List<ConfigEntry> ToEntryTree(
         JsonObject root, string sourceFile, bool maskSensitive)
     {
@@ -310,7 +359,7 @@ internal static class JsonHelper
 
     // ── Helpers ───────────────────────────────────────────────────────────
 
-    public static string[] SplitPath(string path) =>
+    private static string[] SplitPath(string path) =>
         path.Split(':', StringSplitOptions.RemoveEmptyEntries);
 
     private static ConfigValueType ClassifyScalar(JsonValue val)

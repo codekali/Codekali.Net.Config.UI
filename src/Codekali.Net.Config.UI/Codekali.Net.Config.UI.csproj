@@ -1,129 +1,155 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
-  <PropertyGroup>
-    <TargetFrameworks>net8.0;netstandard2.1</TargetFrameworks>
-    <Nullable>enable</Nullable>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <LangVersion>latest</LangVersion>
-    <GenerateDocumentationFile>true</GenerateDocumentationFile>
-    <DocumentationFile>bin\$(Configuration)\$(TargetFramework)\Codekali.Net.Config.UI.xml</DocumentationFile>
-    <NoWarn>$(NoWarn);1591</NoWarn>
+	<PropertyGroup>
+		<TargetFramework>net8.0</TargetFramework>
+		<Nullable>enable</Nullable>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<LangVersion>latest</LangVersion>
+		<GenerateDocumentationFile>true</GenerateDocumentationFile>
+		<DocumentationFile>bin/$(Configuration)/$(TargetFramework)/Codekali.Net.Config.UI.xml</DocumentationFile>
+		<NoWarn>$(NoWarn);1591</NoWarn>
 
-    <!-- NuGet Package Metadata -->
-    <PackageId>Codekali.Net.Config.UI</PackageId>
-    <Version>1.2.2</Version>
-    <Authors>Codekali - Jawwad A. Ayyubi</Authors>
-    <Company>Codekali</Company>
-    <Product>Codekali.Net.Config.UI</Product>
-    <Description>A plug-and-play .NET library that provides a browser-based GUI for managing appsettings.json configuration files across environments.</Description>
-	 <PackageReleaseNotes>
-		 v1.2 — New features and improvements:
-		 - Backup files now include timestamp and optional version prefix, e.g. <c>appsettings.json.v1.2.1.20240601T1530.bak</c>
-		 - Audit logs added to track changes to appsettings files, including raw JSON saves
-	 </PackageReleaseNotes>
-    <PackageTags>appsettings;configuration;ui;devtools;dotnet;middleware;json;editor</PackageTags>
-    <PackageProjectUrl>https://codekali.github.io/Codekali.NET.Config.UI/</PackageProjectUrl>
-    <RepositoryUrl>https://github.com/Codekali/Codekali.Net.Config.UI</RepositoryUrl>
-    <PackageLicenseExpression>MIT</PackageLicenseExpression>
-	 <PackageIcon>icon.png</PackageIcon>
-    <PackageReadmeFile>README.md</PackageReadmeFile>
-    <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
-    <Title>Codekali.Net.Config.UI</Title>
-    <EnforceCodeStyleInBuild>True</EnforceCodeStyleInBuild>
-	 <RepositoryType>git</RepositoryType>
-	 <RepositoryBranch>main</RepositoryBranch>
-  </PropertyGroup>
+		<!-- NuGet Package Metadata -->
+		<PackageId>Codekali.Net.Config.UI</PackageId>
+		<Version>2.0.0</Version>
+		<Authors>Codekali - Jawwad A. Ayyubi</Authors>
+		<Company>Codekali</Company>
+		<Product>Codekali.Net.Config.UI</Product>
+	 <Description>Browser-based GUI for managing appsettings.json configuration files across environments in ASP.NET Core. Tree-view editor with array support, Monaco editor, comment preservation, diff viewer, audit logs, and timestamped backups.</Description>
+		<PackageReleaseNotes>
+2.0.0 replaces 1.3.2 with a single .NET 8 build.
+Breaking changes:
+- The netstandard2.1 assembly is removed. Upgrade older applications before installing.
+- API clients must send access tokens in X-Config-Token. Query-string tokens are unsupported.
+- Audit operations are written by name. Existing numeric records can still be read.
+- A configured authorization policy now guards both the editor page and the API. Run authentication before UseConfigUI.
+Highlights:
+- Bundled offline Monaco editor, keyboard tree navigation, breadcrumbs and saved editor preferences.
+- Schema feedback, validation of submitted raw JSON and optional ASP.NET Core antiforgery protection.
+- Atomic writes, conflict reporting, backup retention, streaming audit updates and daily JSON Lines archives.
+        </PackageReleaseNotes>
+		<PackageTags>appsettings;monaco;aspnetcore;configuration;management;ui;web-ui;devtools;dotnet;asp.net-core;middleware;json;editor;schema;validation</PackageTags>
+		<PackageProjectUrl>https://codekali.github.io/Codekali.NET.Config.UI/</PackageProjectUrl>
+		<RepositoryUrl>https://github.com/Codekali/Codekali.Net.Config.UI</RepositoryUrl>
+		<PackageLicenseExpression>MIT</PackageLicenseExpression>
+		<PackageIcon>icon.png</PackageIcon>
+		<PackageReadmeFile>README.md</PackageReadmeFile>
+		<GeneratePackageOnBuild>false</GeneratePackageOnBuild>
+		<Title>Codekali.Net.Config.UI</Title>
+		<EnforceCodeStyleInBuild>True</EnforceCodeStyleInBuild>
+		<RepositoryType>git</RepositoryType>
+		<RepositoryBranch Condition="'$(RepositoryBranch)' == '' and '$(GITHUB_REF_NAME)' != ''">$(GITHUB_REF_NAME)</RepositoryBranch>
+	 <PackageRequireLicenseAcceptance>false</PackageRequireLicenseAcceptance>
+	 <IncludeSymbols>true</IncludeSymbols>
+	 <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+	</PropertyGroup>
 
 	<ItemGroup>
-		<PackageReference Include="NUglify" Version="1.21.0" PrivateAssets="all" />
+		<!--
+			NUglify is used by the MinifyJs build task. GeneratePathProperty exposes
+			the package root so the inline task can reference the assembly directly
+			(the Roslyn task factory does not inherit project references).
+		-->
+		<PackageReference Include="NUglify" Version="1.21.0" PrivateAssets="all" GeneratePathProperty="true" />
 	</ItemGroup>
 
-	<UsingTask TaskName="MinifyCss" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+	<!-- ═════════════════════════════════════════════════════════════════════════════ -->
+	<!-- HTML Minification Task ───────────────────────────────────────────────────── -->
+	<!-- ═════════════════════════════════════════════════════════════════════════════ -->
+	<!-- Keep task source external so Unix MSBuild cannot normalize C# comments or regex literals. -->
+	<UsingTask TaskName="MinifyHtml" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
 		<ParameterGroup>
 			<InputFile ParameterType="System.String" Required="true" />
 			<OutputFile ParameterType="System.String" Required="true" />
 		</ParameterGroup>
 		<Task>
 			<Using Namespace="System.IO" />
-			<Code Type="Fragment" Language="cs">
-				<![CDATA[
-        var css = File.ReadAllText(InputFile);
-        // Simple but effective: collapse whitespace, strip comments
-        var result = System.Text.RegularExpressions.Regex.Replace(css, @"/\*[\s\S]*?\*/", "");
-        result = System.Text.RegularExpressions.Regex.Replace(result, @"\s*([{};:,>~+])\s*", "$1");
-        result = System.Text.RegularExpressions.Regex.Replace(result, @"\s{2,}", " ").Trim();
-        File.WriteAllText(OutputFile, result);
-      ]]>
-			</Code>
+			<Using Namespace="System.Text.RegularExpressions" />
+			<Code Type="Fragment" Language="cs" Source="$(MSBuildProjectDirectory)/Build/MinifyHtml.cs.fragment" />
 		</Task>
 	</UsingTask>
 
-	<UsingTask TaskName="MinifyJs" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+	<!-- ═════════════════════════════════════════════════════════════════════════════ -->
+	<!-- CSS Minification Task ────────────────────────────────────────────────────── -->
+	<!-- ═════════════════════════════════════════════════════════════════════════════ -->
+	<UsingTask TaskName="MinifyCss" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
 		<ParameterGroup>
 			<InputFile ParameterType="System.String" Required="true" />
 			<OutputFile ParameterType="System.String" Required="true" />
 		</ParameterGroup>
 		<Task>
 			<Using Namespace="System.IO" />
-			<Code Type="Fragment" Language="cs">
-				<![CDATA[
-        // Strip single-line comments, collapse whitespace.
-        // Intentionally conservative — does not rename variables.
-        var js = File.ReadAllText(InputFile);
-        var result = System.Text.RegularExpressions.Regex.Replace(js, @"//[^\n]*", "");
-        result = System.Text.RegularExpressions.Regex.Replace(result, @"\s{2,}", " ").Trim();
-        File.WriteAllText(OutputFile, result);
-      ]]>
-			</Code>
+			<Code Type="Fragment" Language="cs" Source="$(MSBuildProjectDirectory)/Build/MinifyCss.cs.fragment" />
 		</Task>
 	</UsingTask>
 
+	<!-- ═════════════════════════════════════════════════════════════════════════════ -->
+	<!-- JavaScript Minification Task (NUglify) ─────────────────────────────────── -->
+	<!--                                                                              -->
+	<!-- The previous implementation stripped comments with a plain regex, which     -->
+	<!-- also matched "//" inside string literals (e.g. the "https://" in a         -->
+	<!-- placeholder) and produced syntactically invalid output — the emitted       -->
+	<!-- NetConfigUI.min.js failed to parse. NUglify parses the script properly, so -->
+	<!-- comment markers inside strings survive. If minification fails for any      -->
+	<!-- reason the original file is copied through, so a build never ships a        -->
+	<!-- broken asset.                                                                -->
+	<!-- ═════════════════════════════════════════════════════════════════════════════ -->
+	<UsingTask TaskName="MinifyJs" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+		<ParameterGroup>
+			<InputFile ParameterType="System.String" Required="true" />
+			<OutputFile ParameterType="System.String" Required="true" />
+			<SourceMapFile ParameterType="System.String" Required="false" />
+		</ParameterGroup>
+		<Task>
+			<Using Namespace="System.IO" />
+			<Using Namespace="System.Linq" />
+			<Reference Include="$(PkgNUglify)/lib/netstandard2.0/NUglify.dll" />
+			<Code Type="Fragment" Language="cs" Source="$(MSBuildProjectDirectory)/Build/MinifyJs.cs.fragment" />
+		</Task>
+	</UsingTask>
+
+	<!-- ═════════════════════════════════════════════════════════════════════════════ -->
+	<!-- Minify Assets Target ─────────────────────────────────────────────────────── -->
+	<!-- Runs before build in Release configuration ─────────────────────────────────── -->
+	<!-- ═════════════════════════════════════════════════════════════════════════════ -->
 	<Target Name="MinifyAssets" BeforeTargets="BeforeBuild" Condition="'$(Configuration)' == 'Release'">
-		<MinifyCss InputFile="$(MSBuildProjectDirectory)\UI\wwwroot\css\NetConfigUI.css" OutputFile="$(MSBuildProjectDirectory)\UI\wwwroot\css\NetConfigUI.min.css" />
-		<MinifyJs InputFile="$(MSBuildProjectDirectory)\UI\wwwroot\js\NetConfigUI.js" OutputFile="$(MSBuildProjectDirectory)\UI\wwwroot\js\NetConfigUI.min.js" />
+		<MinifyHtml InputFile="$(MSBuildProjectDirectory)/UI/wwwroot/index.html" OutputFile="$(MSBuildProjectDirectory)/UI/wwwroot/index.min.html" />
+		<MinifyCss InputFile="$(MSBuildProjectDirectory)/UI/wwwroot/css/NetConfigUI.css" OutputFile="$(MSBuildProjectDirectory)/UI/wwwroot/css/NetConfigUI.min.css" />
+		<MinifyJs InputFile="$(MSBuildProjectDirectory)/UI/wwwroot/js/NetConfigUI.js" OutputFile="$(MSBuildProjectDirectory)/UI/wwwroot/js/NetConfigUI.min.js" SourceMapFile="$(MSBuildProjectDirectory)/UI/wwwroot/js/NetConfigUI.min.js.map" />
 		<Message Text="[ConfigUI] Assets minified for Release build." Importance="high" />
 	</Target>
 
-	<Target Name="CopyNupkgToSolutionFolder" AfterTargets="Pack">
-		<!-- Copy to a local "nupkgs" folder in the solution directory -->
-		<Copy SourceFiles="$(PackageOutputPath)\$(PackageId).$(PackageVersion).nupkg"
-				DestinationFolder="$(SolutionDir)\nupkg"
-				OverwriteReadOnlyFiles="true" />
+	<Target Name="CopyNupkgToSolutionFolder" AfterTargets="Pack" Condition="'$(SolutionDir)' != '' AND '$(SolutionDir)' != '*Undefined*'">
+		<Copy SourceFiles="$(PackageOutputPath)/$(PackageId).$(PackageVersion).nupkg" DestinationFolder="$(SolutionDir)/nupkg" OverwriteReadOnlyFiles="true" />
 	</Target>
-	
+
+	<!-- ═════════════════════════════════════════════════════════════════════════════ -->
+	<!-- Embedded Resources Configuration ───────────────────────────────────────────── -->
+	<!-- ═════════════════════════════════════════════════════════════════════════════ -->
 	<ItemGroup>
-		<EmbeddedResource Include="UI\wwwroot\**\*" />
-		<!--
-       Exclude .min files from being embedded in Debug builds where they
-       do not exist yet, to avoid missing-file build errors.
-     -->
-		<EmbeddedResource Remove="UI\wwwroot\**\*.min.*" Condition="'$(Configuration)' != 'Release'" />
+		<EmbeddedResource Include="UI/wwwroot/**/*" />
+		<EmbeddedResource Remove="UI/wwwroot/**/*.min.*" />
+		<EmbeddedResource Remove="UI/wwwroot/**/*.map" />
+		<EmbeddedResource Condition="'$(Configuration)' == 'Release'" Include="UI/wwwroot/index.min.html;UI/wwwroot/js/NetConfigUI.min.js;UI/wwwroot/css/NetConfigUI.min.css" />
+		<EmbeddedResource Condition="'$(Configuration)' == 'Release'" Remove="UI/wwwroot/index.html;UI/wwwroot/js/NetConfigUI.js;UI/wwwroot/css/NetConfigUI.css" />
 	</ItemGroup>
 	<ItemGroup>
-		<None Include="..\..\README.md" Pack="true" PackagePath="\" />
-		<None Include="..\..\icon.png" Pack="true" PackagePath="\" />
+		<None Include="docs/README.md" Pack="true" PackagePath="/" />
+		<None Include="../../icon.png" Pack="true" PackagePath="/" />
 	</ItemGroup>
 
-	<!-- Grant the test project access to internal types (services are internal sealed by design) -->
 	<ItemGroup>
 		<InternalsVisibleTo Include="Codekali.Net.Config.UI.Tests" />
 	</ItemGroup>
-	
-  <ItemGroup>
-    <FrameworkReference Include="Microsoft.AspNetCore.App" Condition="'$(TargetFramework)' == 'net8.0'" />
-  </ItemGroup>
 
-  <ItemGroup Condition="'$(TargetFramework)' == 'netstandard2.1'">
-    <PackageReference Include="Microsoft.AspNetCore.Authorization" Version="2.2.0" />
-    <PackageReference Include="Microsoft.AspNetCore.Http.Abstractions" Version="2.2.0" />
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="8.0.0" />
-    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="8.0.0" />
-  </ItemGroup>
+	<ItemGroup>
+		<FrameworkReference Include="Microsoft.AspNetCore.App" />
+	</ItemGroup>
 
-  <ItemGroup>
-    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.0" />
-    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
-    <PackageReference Include="System.Text.Json" Version="8.0.5" />
-  </ItemGroup>
+	<ItemGroup>
+		<PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.0" />
+		<PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+		<PackageReference Include="System.Text.Json" Version="8.0.5" />
+	</ItemGroup>
 
 </Project>
