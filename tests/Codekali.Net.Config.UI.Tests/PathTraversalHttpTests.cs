@@ -87,6 +87,9 @@ public class PathTraversalHttpTests : IDisposable
     [InlineData("../secrets.json")]
     [InlineData("../../etc/passwd")]
     [InlineData("..\\..\\secrets.json")]
+    [InlineData("subdir\\../..\\outside.json")]
+    [InlineData("C:\\Windows\\win.ini")]
+    [InlineData("/etc/passwd")]
     [InlineData("subdir/../../outside.json")]
     public async Task Validate_WithATraversalFileName_ReturnsBadRequest(string traversal)
     {

@@ -171,12 +171,15 @@ internal sealed class ConfigFileRepository(ConfigUIOptions options, ILogger<Conf
         if (string.IsNullOrWhiteSpace(fileName))
             throw new ArgumentException("File name must not be empty.", nameof(fileName));
 
-        // Reject rooted paths outright — a file name must be relative to the config dir.
-        if (Path.IsPathRooted(fileName))
+        // Treat both separator styles consistently, including Windows paths sent
+        // to a Linux server. A drive-qualified path is never a config file name.
+        var relativePath = fileName.Replace('\\', '/');
+        if (Path.IsPathRooted(relativePath) ||
+            (relativePath.Length >= 2 && char.IsAsciiLetter(relativePath[0]) && relativePath[1] == ':'))
             throw new ArgumentException(
                 $"Absolute paths are not allowed: '{fileName}'.", nameof(fileName));
 
-        var combined = Path.GetFullPath(Path.Combine(_canonicalConfigDirectory, fileName));
+        var combined = Path.GetFullPath(Path.Combine(_canonicalConfigDirectory, relativePath));
 
         // The resolved path must sit inside the config directory. Compare with an
         // ordinal check and a trailing separator so that a sibling folder whose name
@@ -186,7 +189,10 @@ internal sealed class ConfigFileRepository(ConfigUIOptions options, ILogger<Conf
             ? _canonicalConfigDirectory
             : _canonicalConfigDirectory + Path.DirectorySeparatorChar;
 
-        if (!combined.StartsWith(configDirWithSeparator, StringComparison.OrdinalIgnoreCase))
+        var pathComparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        if (!combined.StartsWith(configDirWithSeparator, pathComparison))
             throw new ArgumentException(
                 $"Path traversal detected: '{fileName}' resolves outside the configuration directory.",
                 nameof(fileName));

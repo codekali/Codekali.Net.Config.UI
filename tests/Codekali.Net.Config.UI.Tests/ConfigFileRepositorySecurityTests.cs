@@ -46,6 +46,7 @@ public class ConfigFileRepositorySecurityTests : IDisposable
     [InlineData("../secrets.json")]
     [InlineData("../../etc/passwd")]
     [InlineData("..\\..\\secrets.json")]
+    [InlineData("subdir\\../..\\outside.json")]
     [InlineData("subdir/../../outside.json")]
     public void ResolvePath_WhenFileNameEscapesConfigDirectory_Throws(string malicious)
     {
@@ -57,12 +58,17 @@ public class ConfigFileRepositorySecurityTests : IDisposable
            .WithMessage("*traversal*");
     }
 
-    [Fact]
-    public void ResolvePath_WhenFileNameIsAbsolute_Throws()
+    [Theory]
+    [InlineData("/etc/passwd")]
+    [InlineData("C:/Windows/win.ini")]
+    [InlineData("C:\\Windows\\win.ini")]
+    [InlineData("C:win.ini")]
+    [InlineData("\\\\server\\share\\secret.json")]
+    public void ResolvePath_WhenFileNameIsAbsolute_Throws(string absolutePath)
     {
         var repo = BuildRepository();
 
-        var act = () => repo.ResolvePath(Path.Combine("C:", "Windows", "win.ini"));
+        var act = () => repo.ResolvePath(absolutePath);
 
         act.Should().Throw<ArgumentException>();
     }
@@ -107,6 +113,18 @@ public class ConfigFileRepositorySecurityTests : IDisposable
         {
             Directory.Delete(sibling, recursive: true);
         }
+    }
+
+    [Fact]
+    public void ResolvePath_ForCaseDifferentSiblingOnUnix_IsRejected()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        var repo = BuildRepository();
+        var siblingName = Path.GetFileName(_configDirectory).ToUpperInvariant();
+        var act = () => repo.ResolvePath("../" + siblingName + "/appsettings.json");
+        act.Should().Throw<ArgumentException>().WithMessage("*traversal*");
     }
 
     [Fact]

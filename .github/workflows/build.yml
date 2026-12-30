@@ -32,6 +32,13 @@ jobs:
             ${{ matrix.dotnet-version }}
             8.0.x
 
+      - name: Select matrix SDK
+        shell: pwsh
+        run: |
+          $sdkVersion = '${{ matrix.dotnet-version }}'.Replace('x', '100')
+          dotnet new globaljson --sdk-version $sdkVersion --roll-forward latestFeature
+          dotnet --version
+
       - name: Restore dependencies
         run: dotnet restore Codekali.Net.Config.UI.sln
 

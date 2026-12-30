@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
 		<TargetFramework>net8.0</TargetFramework>
@@ -6,7 +6,7 @@
 		<ImplicitUsings>enable</ImplicitUsings>
 		<LangVersion>latest</LangVersion>
 		<GenerateDocumentationFile>true</GenerateDocumentationFile>
-		<DocumentationFile>bin\$(Configuration)\$(TargetFramework)\Codekali.Net.Config.UI.xml</DocumentationFile>
+		<DocumentationFile>bin/$(Configuration)/$(TargetFramework)/Codekali.Net.Config.UI.xml</DocumentationFile>
 		<NoWarn>$(NoWarn);1591</NoWarn>
 
 		<!-- NuGet Package Metadata -->
@@ -56,7 +56,8 @@ Highlights:
 	<!-- ═════════════════════════════════════════════════════════════════════════════ -->
 	<!-- HTML Minification Task ───────────────────────────────────────────────────── -->
 	<!-- ═════════════════════════════════════════════════════════════════════════════ -->
-	<UsingTask TaskName="MinifyHtml" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+	<!-- Keep task source external so Unix MSBuild cannot normalize C# comments or regex literals. -->
+	<UsingTask TaskName="MinifyHtml" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
 		<ParameterGroup>
 			<InputFile ParameterType="System.String" Required="true" />
 			<OutputFile ParameterType="System.String" Required="true" />
@@ -64,41 +65,21 @@ Highlights:
 		<Task>
 			<Using Namespace="System.IO" />
 			<Using Namespace="System.Text.RegularExpressions" />
-			<Code Type="Fragment" Language="cs">
-				<![CDATA[
-		  var html = File.ReadAllText(InputFile);
-
-		  // Remove multi-line comments (<!-- ... -->)
-		  html = Regex.Replace(html, @"<!--[\s\S]*?-->", "", RegexOptions.Multiline);
-
-		  // Preserve script newlines, quoted values and preformatted content.
-          html = Regex.Replace(html, @">\s+<", "><").Trim();
-
-		  File.WriteAllText(OutputFile, html);
-		]]>
-			</Code>
+			<Code Type="Fragment" Language="cs" Source="$(MSBuildProjectDirectory)/Build/MinifyHtml.cs.fragment" />
 		</Task>
 	</UsingTask>
 
 	<!-- ═════════════════════════════════════════════════════════════════════════════ -->
 	<!-- CSS Minification Task ────────────────────────────────────────────────────── -->
 	<!-- ═════════════════════════════════════════════════════════════════════════════ -->
-	<UsingTask TaskName="MinifyCss" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+	<UsingTask TaskName="MinifyCss" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
 		<ParameterGroup>
 			<InputFile ParameterType="System.String" Required="true" />
 			<OutputFile ParameterType="System.String" Required="true" />
 		</ParameterGroup>
 		<Task>
 			<Using Namespace="System.IO" />
-			<Code Type="Fragment" Language="cs">
-				<![CDATA[
-        var css = File.ReadAllText(InputFile);
-        var result = System.Text.RegularExpressions.Regex.Replace(css, @"/\*[\s\S]*?\*/", "");
-        result = System.Text.RegularExpressions.Regex.Replace(result, @"\s*([{};,])\s*", "$1");
-        result = System.Text.RegularExpressions.Regex.Replace(result, @"\s{2,}", " ").Trim();
-        File.WriteAllText(OutputFile, result);
-      ]]>
-			</Code>
+			<Code Type="Fragment" Language="cs" Source="$(MSBuildProjectDirectory)/Build/MinifyCss.cs.fragment" />
 		</Task>
 	</UsingTask>
 
@@ -113,7 +94,7 @@ Highlights:
 	<!-- reason the original file is copied through, so a build never ships a        -->
 	<!-- broken asset.                                                                -->
 	<!-- ═════════════════════════════════════════════════════════════════════════════ -->
-	<UsingTask TaskName="MinifyJs" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+	<UsingTask TaskName="MinifyJs" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
 		<ParameterGroup>
 			<InputFile ParameterType="System.String" Required="true" />
 			<OutputFile ParameterType="System.String" Required="true" />
@@ -122,43 +103,8 @@ Highlights:
 		<Task>
 			<Using Namespace="System.IO" />
 			<Using Namespace="System.Linq" />
-			<Reference Include="$(PkgNUglify)\lib\netstandard2.0\NUglify.dll" />
-			<Code Type="Fragment" Language="cs">
-				<![CDATA[
-        var source = File.ReadAllText(InputFile);
-        var minified = source;
-
-        try
-        {
-            var settings = new NUglify.JavaScript.CodeSettings
-            {
-                MinifyCode = true,
-                PreserveFunctionNames = true,
-                RemoveUnneededCode = false,
-                ReorderScopeDeclarations = false,
-                AmdSupport = false
-            };
-
-            var result = NUglify.Uglify.Js(source, settings);
-
-            if (result.HasErrors)
-            {
-                var errors = string.Join("; ", result.Errors.Select(e => e.ToString()).ToArray());
-                throw new InvalidOperationException("NUglify reported errors: " + errors);
-            }
-
-            minified = result.Code;
-        }
-        catch (Exception ex)
-        {
-            // Never fail the build over minification — fall back to the original.
-            minified = source;
-            Console.WriteLine("[ConfigUI] JS minification skipped: " + ex.Message);
-        }
-
-        File.WriteAllText(OutputFile, minified);
-      ]]>
-			</Code>
+			<Reference Include="$(PkgNUglify)/lib/netstandard2.0/NUglify.dll" />
+			<Code Type="Fragment" Language="cs" Source="$(MSBuildProjectDirectory)/Build/MinifyJs.cs.fragment" />
 		</Task>
 	</UsingTask>
 
@@ -167,29 +113,29 @@ Highlights:
 	<!-- Runs before build in Release configuration ─────────────────────────────────── -->
 	<!-- ═════════════════════════════════════════════════════════════════════════════ -->
 	<Target Name="MinifyAssets" BeforeTargets="BeforeBuild" Condition="'$(Configuration)' == 'Release'">
-		<MinifyHtml InputFile="$(MSBuildProjectDirectory)\UI\wwwroot\index.html" OutputFile="$(MSBuildProjectDirectory)\UI\wwwroot\index.min.html" />
-		<MinifyCss InputFile="$(MSBuildProjectDirectory)\UI\wwwroot\css\NetConfigUI.css" OutputFile="$(MSBuildProjectDirectory)\UI\wwwroot\css\NetConfigUI.min.css" />
-		<MinifyJs InputFile="$(MSBuildProjectDirectory)\UI\wwwroot\js\NetConfigUI.js" OutputFile="$(MSBuildProjectDirectory)\UI\wwwroot\js\NetConfigUI.min.js" SourceMapFile="$(MSBuildProjectDirectory)\UI\wwwroot\js\NetConfigUI.min.js.map" />
+		<MinifyHtml InputFile="$(MSBuildProjectDirectory)/UI/wwwroot/index.html" OutputFile="$(MSBuildProjectDirectory)/UI/wwwroot/index.min.html" />
+		<MinifyCss InputFile="$(MSBuildProjectDirectory)/UI/wwwroot/css/NetConfigUI.css" OutputFile="$(MSBuildProjectDirectory)/UI/wwwroot/css/NetConfigUI.min.css" />
+		<MinifyJs InputFile="$(MSBuildProjectDirectory)/UI/wwwroot/js/NetConfigUI.js" OutputFile="$(MSBuildProjectDirectory)/UI/wwwroot/js/NetConfigUI.min.js" SourceMapFile="$(MSBuildProjectDirectory)/UI/wwwroot/js/NetConfigUI.min.js.map" />
 		<Message Text="[ConfigUI] Assets minified for Release build." Importance="high" />
 	</Target>
 
 	<Target Name="CopyNupkgToSolutionFolder" AfterTargets="Pack" Condition="'$(SolutionDir)' != '' AND '$(SolutionDir)' != '*Undefined*'">
-		<Copy SourceFiles="$(PackageOutputPath)\$(PackageId).$(PackageVersion).nupkg" DestinationFolder="$(SolutionDir)\nupkg" OverwriteReadOnlyFiles="true" />
+		<Copy SourceFiles="$(PackageOutputPath)/$(PackageId).$(PackageVersion).nupkg" DestinationFolder="$(SolutionDir)/nupkg" OverwriteReadOnlyFiles="true" />
 	</Target>
 
 	<!-- ═════════════════════════════════════════════════════════════════════════════ -->
 	<!-- Embedded Resources Configuration ───────────────────────────────────────────── -->
 	<!-- ═════════════════════════════════════════════════════════════════════════════ -->
 	<ItemGroup>
-		<EmbeddedResource Include="UI\wwwroot\**\*" />
-		<EmbeddedResource Remove="UI\wwwroot\**\*.min.*" />
-		<EmbeddedResource Remove="UI\wwwroot\**\*.map" />
-		<EmbeddedResource Condition="'$(Configuration)' == 'Release'" Include="UI\wwwroot\index.min.html;UI\wwwroot\js\NetConfigUI.min.js;UI\wwwroot\css\NetConfigUI.min.css" />
-		<EmbeddedResource Condition="'$(Configuration)' == 'Release'" Remove="UI\wwwroot\index.html;UI\wwwroot\js\NetConfigUI.js;UI\wwwroot\css\NetConfigUI.css" />
+		<EmbeddedResource Include="UI/wwwroot/**/*" />
+		<EmbeddedResource Remove="UI/wwwroot/**/*.min.*" />
+		<EmbeddedResource Remove="UI/wwwroot/**/*.map" />
+		<EmbeddedResource Condition="'$(Configuration)' == 'Release'" Include="UI/wwwroot/index.min.html;UI/wwwroot/js/NetConfigUI.min.js;UI/wwwroot/css/NetConfigUI.min.css" />
+		<EmbeddedResource Condition="'$(Configuration)' == 'Release'" Remove="UI/wwwroot/index.html;UI/wwwroot/js/NetConfigUI.js;UI/wwwroot/css/NetConfigUI.css" />
 	</ItemGroup>
 	<ItemGroup>
-		<None Include="docs\README.md" Pack="true" PackagePath="\" />
-		<None Include="..\..\icon.png" Pack="true" PackagePath="\" />
+		<None Include="docs/README.md" Pack="true" PackagePath="/" />
+		<None Include="../../icon.png" Pack="true" PackagePath="/" />
 	</ItemGroup>
 
 	<ItemGroup>

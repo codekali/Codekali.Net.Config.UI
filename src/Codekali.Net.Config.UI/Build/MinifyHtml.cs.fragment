@@ -1,0 +1,9 @@
+var html = File.ReadAllText(InputFile);
+
+// Remove multi-line comments (<!-- ... -->)
+html = Regex.Replace(html, @"<!--[\s\S]*?-->", "", RegexOptions.Multiline);
+
+// Preserve script newlines, quoted values and preformatted content.
+html = Regex.Replace(html, @">\s+<", "><").Trim();
+
+File.WriteAllText(OutputFile, html);
