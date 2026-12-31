@@ -7,6 +7,63 @@ namespace Codekali.Net.Config.UI.UITests;
 [Collection("ConfigUI")]
 public sealed class SwapAndDiffTests(ConfigUITestFixture fixture)
 {
+    [Fact]
+    public async Task Compare_KeyColumnTogglesBothValues()
+    {
+        var page = await fixture.NewPageAsync();
+        var ui = new ConfigUIPage(page);
+        File.WriteAllText(Path.Combine(fixture.ConfigDirectory, "appsettings.json"), """{"ApiKey":"left-test","Secret":"same-test"}""");
+        File.WriteAllText(Path.Combine(fixture.ConfigDirectory, "appsettings.Development.json"), """{"ApiKey":"right-test","Secret":"same-test"}""");
+        await ui.NavDiff.ClickAsync();
+        await ui.DiffSourceSelect.SelectOptionAsync("appsettings.json");
+        await ui.DiffTargetSelect.SelectOptionAsync("appsettings.Development.json");
+        await ui.DiffCompareButton.ClickAsync();
+
+        var row = ui.DiffResult.Locator("[data-key='ApiKey']");
+        await row.WaitForAsync();
+        (await row.Locator(".transfer-arrow").CountAsync()).Should().Be(2);
+        var identical = ui.DiffResult.Locator("[data-key='Secret']");
+        (await identical.IsVisibleAsync()).Should().BeFalse();
+        await ui.DiffResult.Locator("#include-same").CheckAsync();
+        await identical.WaitForAsync();
+        (await identical.Locator(".transfer-arrow").CountAsync()).Should().Be(0);
+        (await identical.InnerTextAsync()).Should().NotContain("same-test");
+        await identical.GetByRole(AriaRole.Button, new() { Name = "Reveal values for Secret" }).ClickAsync();
+        await identical.GetByText("same-test").First.WaitForAsync();
+        (await identical.Locator(".transfer-arrow").CountAsync()).Should().Be(0);
+        var left = row.Locator("td").First;
+        var right = row.Locator("td").Last;
+        var key = row.Locator("th");
+        await key.GetByRole(AriaRole.Button, new() { Name = "Reveal values for ApiKey" }).ClickAsync();
+        await left.GetByText("left-test").WaitForAsync();
+        await right.GetByText("right-test").WaitForAsync();
+        (await key.InnerTextAsync()).Should().Be("ApiKey");
+        await key.GetByRole(AriaRole.Button, new() { Name = "Hide values for ApiKey" }).ClickAsync();
+        (await row.InnerTextAsync()).Should().NotContain("left-test").And.NotContain("right-test");
+    }
+
+    [Fact]
+    public async Task Compare_ArrowsBelongToSourceCells_AndMoveRequiresOptIn()
+    {
+        var page = await fixture.NewPageAsync();
+        var ui = new ConfigUIPage(page);
+        await ui.NavDiff.ClickAsync();
+        await ui.DiffSourceSelect.SelectOptionAsync("appsettings.Development.json");
+        await ui.DiffTargetSelect.SelectOptionAsync("appsettings.Production.json");
+        await ui.DiffCompareButton.ClickAsync();
+
+        var row = ui.DiffResult.Locator("[data-key='Logging:LogLevel:Default']");
+        await row.Locator("td:nth-child(2) button").ClickAsync();
+        (await ui.ModalConfirmButton.InnerTextAsync()).Should().Be("Copy");
+        (await ui.ModalBody.Locator("dd").First.InnerTextAsync()).Should().Be("appsettings.Development.json");
+        await ui.ModalCancelButton.ClickAsync();
+        await row.Locator("td:nth-child(3) button").ClickAsync();
+        (await ui.ModalBody.Locator("dd").First.InnerTextAsync()).Should().Be("appsettings.Production.json");
+        await ui.ModalBody.Locator("#move-key").CheckAsync();
+        (await ui.ModalConfirmButton.InnerTextAsync()).Should().Be("Move");
+        await ui.ModalCancelButton.ClickAsync();
+    }
+
     // ── Swap panel ────────────────────────────────────────────────────────
 
     [Fact]
@@ -15,6 +72,7 @@ public sealed class SwapAndDiffTests(ConfigUITestFixture fixture)
         var page = await fixture.NewPageAsync();
         var ui = new ConfigUIPage(page);
 
+        await ui.NavDiff.ClickAsync();
         await ui.NavSwap.ClickAsync();
         await ui.SwapPanel.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
 
@@ -33,6 +91,7 @@ public sealed class SwapAndDiffTests(ConfigUITestFixture fixture)
         var page = await fixture.NewPageAsync();
         var ui = new ConfigUIPage(page);
 
+        await ui.NavDiff.ClickAsync();
         await ui.NavSwap.ClickAsync();
         await ui.SwapPanel.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
 
@@ -59,6 +118,7 @@ public sealed class SwapAndDiffTests(ConfigUITestFixture fixture)
         var page = await fixture.NewPageAsync();
         var ui = new ConfigUIPage(page);
 
+        await ui.NavDiff.ClickAsync();
         await ui.NavSwap.ClickAsync();
         await ui.SwapPanel.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
 
@@ -81,6 +141,7 @@ public sealed class SwapAndDiffTests(ConfigUITestFixture fixture)
         var page = await fixture.NewPageAsync();
         var ui = new ConfigUIPage(page);
 
+        await ui.NavDiff.ClickAsync();
         await ui.NavSwap.ClickAsync();
         await ui.SwapPanel.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
 
@@ -111,6 +172,7 @@ public sealed class SwapAndDiffTests(ConfigUITestFixture fixture)
         var page = await fixture.NewPageAsync();
         var ui = new ConfigUIPage(page);
 
+        await ui.NavDiff.ClickAsync();
         await ui.NavSwap.ClickAsync();
         await ui.SwapPanel.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
 
@@ -126,6 +188,7 @@ public sealed class SwapAndDiffTests(ConfigUITestFixture fixture)
         var page = await fixture.NewPageAsync();
         var ui = new ConfigUIPage(page);
 
+        await ui.NavDiff.ClickAsync();
         await ui.NavSwap.ClickAsync();
         await ui.SwapPanel.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
 
@@ -211,8 +274,7 @@ public sealed class SwapAndDiffTests(ConfigUITestFixture fixture)
         await ui.DiffCompareButton.ClickAsync();
         await page.WaitForTimeoutAsync(500);
 
-        await ui.NavEditor.ClickAsync();
-        await page.WaitForTimeoutAsync(200);
+        await ui.SelectFileAsync("appsettings.json");
 
         await ui.NavDiff.ClickAsync();
         var resultContent = await ui.DiffResult.InnerHTMLAsync();

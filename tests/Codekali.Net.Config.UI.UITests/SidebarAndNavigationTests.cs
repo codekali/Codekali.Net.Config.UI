@@ -126,6 +126,21 @@ public sealed class SidebarAndNavigationTests(ConfigUITestFixture fixture)
         active.Should().Contain("appsettings.Development.json");
     }
 
+    [Fact]
+    public async Task Guide_ShortcutsUseCloseOnlyDialog()
+    {
+        var page = await fixture.NewPageAsync();
+        await page.Locator("#nav-guide").ClickAsync();
+        await page.Locator("#tab-shortcuts").ClickAsync();
+        await page.Locator("#shortcut-table").WaitForAsync();
+        await page.Keyboard.PressAsync("?");
+        var dialog = page.Locator("#shortcut-help");
+        await dialog.WaitForAsync();
+        (await dialog.Locator("button").CountAsync()).Should().Be(1);
+        await page.Keyboard.PressAsync("Escape");
+        (await dialog.IsVisibleAsync()).Should().BeFalse();
+    }
+
     [Theory]
     [InlineData("swap", "#view-swap")]
     [InlineData("diff", "#view-diff")]
@@ -135,6 +150,7 @@ public sealed class SidebarAndNavigationTests(ConfigUITestFixture fixture)
     {
         var page = await fixture.NewPageAsync();
 
+        if (navId == "swap") await page.Locator("#nav-diff").ClickAsync();
         await page.Locator($"#nav-{navId}").ClickAsync();
 
         await page.Locator(panelSelector).WaitForAsync(new LocatorWaitForOptions
@@ -158,6 +174,7 @@ public sealed class SidebarAndNavigationTests(ConfigUITestFixture fixture)
 
         await ui.NavGuide.ClickAsync();
         await ui.GuidePanel.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
+        await page.Locator("#tab-environments").ClickAsync();
 
         var text = await ui.GuidePanel.InnerTextAsync();
         // The UI renders "✦ BEST PRACTICES" (uppercase) — match case-insensitively

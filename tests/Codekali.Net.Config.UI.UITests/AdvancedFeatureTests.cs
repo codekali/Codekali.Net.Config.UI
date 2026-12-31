@@ -141,36 +141,13 @@ public sealed class AdvancedFeatureTests(ConfigUITestFixture fixture)
         var page = await fixture.NewPageAsync();
         var ui = new ConfigUIPage(page);
 
+        // Drive the real banner through validation so the response cannot clear a synthetic warning.
+        await page.RouteAsync("**/validate?file=*", route => route.FulfillAsync(new()
+        {
+            ContentType = "application/json",
+            Body = """{"success":true,"data":[{"keyPath":"Logging","keyword":"type","severity":"error","message":"Test violation"}]}"""
+        }));
         await ui.SelectFileAsync("appsettings.json");
-
-        // Inject a banner via JS using DOM construction to avoid any quoting issues.
-        await page.EvaluateAsync("""
-            () => {
-                const banner = document.getElementById('schema-violations');
-
-                const div = document.createElement('div');
-                div.style.display = 'flex';
-                div.style.alignItems = 'center';
-                div.style.gap = '8px';
-
-                const label = document.createElement('span');
-                label.textContent = '\u26A0 Schema violations: test violation here';
-                div.appendChild(label);
-
-                const btn = document.createElement('button');
-                btn.textContent = '\u2715';
-                btn.className = 'btn btn-ghost btn-sm';
-                btn.style.marginLeft = 'auto';
-                btn.addEventListener('click', () => {
-                    banner.classList.add('hidden');
-                });
-                div.appendChild(btn);
-
-                banner.innerHTML = '';
-                banner.appendChild(div);
-                banner.classList.remove('hidden');
-            }
-            """);
 
         await ui.SchemaViolationsBanner.WaitForAsync(new LocatorWaitForOptions
         {

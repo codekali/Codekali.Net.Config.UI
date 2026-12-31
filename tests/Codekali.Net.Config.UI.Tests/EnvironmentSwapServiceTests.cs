@@ -173,6 +173,24 @@ public class EnvironmentSwapServiceTests
     // ── CompareFilesAsync ──────────────────────────────────────────────────
 
     [Fact]
+    public async Task CompareFiles_UsesRealValuesForEqualityAndMasksDifferences()
+    {
+        var (svc, _, _) = BuildSut(
+            """{"ApiKey":"same","Password":"left","Items":[{"Secret":"old"}]}""",
+            """{"ApiKey":"same","Password":"right","Items":[{"Secret":"new"}]}""");
+
+        var result = await svc.CompareFilesAsync(SourceFile, TargetFile);
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Identical.Should().Equal("ApiKey");
+        result.Value.ValueDifferences.Select(entry => entry.Key).Should().BeEquivalentTo("Password", "Items:0");
+        foreach (var entry in result.Value.ValueDifferences)
+        {
+            entry.SourceValue.Should().Be("\"***\"");
+            entry.TargetValue.Should().Be("\"***\"");
+        }
+    }
+
+    [Fact]
     public async Task CompareFiles_DetectsOnlyInSource()
     {
         var (svc, _, _) = BuildSut();

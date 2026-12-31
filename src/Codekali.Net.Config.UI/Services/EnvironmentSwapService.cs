@@ -119,6 +119,19 @@ internal sealed class EnvironmentSwapService(
             }
         }
 
+        // Check both documents before the first write. A failed splice must
+        // never leave a malformed destination or an empty source on disk.
+        try
+        {
+            JsonCommentPreservingWriter.Parse(targetRaw);
+            if (request.Operation == SwapOperation.Move)
+                JsonCommentPreservingWriter.Parse(sourceRaw);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return OperationResult.Failure(ex.Message);
+        }
+
         // ── Persist ────────────────────────────────────────────────────────
         // Another writer may hold the per-file lock. Surface that as a
         // conflict (409 + Retry-After) rather than an unhandled 500, matching
@@ -161,11 +174,9 @@ internal sealed class EnvironmentSwapService(
         if (targetRoot is null)
             return OperationResult<DiffResult>.Failure(targetErr!);
 
-        // Flatten with sensitive value masking so secret values never appear in diff rows.
-        // The UI can call /value to reveal a specific key on demand.
-        var maskSensitive = options.MaskSensitiveValues;
-        var sourceFlat = JsonPatchHelper.Flatten(sourceRoot, maskSensitive);
-        var targetFlat = JsonPatchHelper.Flatten(targetRoot, maskSensitive);
+        // Compare the real values here. Only the outgoing differences need masking.
+        var sourceFlat = JsonPatchHelper.Flatten(sourceRoot);
+        var targetFlat = JsonPatchHelper.Flatten(targetRoot);
 
         var allKeys = sourceFlat.Keys
             .Union(targetFlat.Keys, StringComparer.OrdinalIgnoreCase)
@@ -181,7 +192,17 @@ internal sealed class EnvironmentSwapService(
             if (inSource && !inTarget) diff.OnlyInSource.Add(key);
             else if (!inSource && inTarget) diff.OnlyInTarget.Add(key);
             else if (string.Equals(sv, tv, StringComparison.Ordinal)) diff.Identical.Add(key);
-            else diff.ValueDifferences.Add(new DiffEntry { Key = key, SourceValue = sv, TargetValue = tv });
+            else
+            {
+                var mask = options.MaskSensitiveValues && (JsonPatchHelper.IsSensitiveKey(key)
+                    || JsonPatchHelper.ContainsSecret(sv) || JsonPatchHelper.ContainsSecret(tv));
+                diff.ValueDifferences.Add(new DiffEntry
+                {
+                    Key = key,
+                    SourceValue = mask ? "\"***\"" : sv,
+                    TargetValue = mask ? "\"***\"" : tv
+                });
+            }
         }
 
         return OperationResult<DiffResult>.Success(diff);

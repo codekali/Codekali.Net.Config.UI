@@ -11,22 +11,18 @@
 
 		<!-- NuGet Package Metadata -->
 		<PackageId>Codekali.Net.Config.UI</PackageId>
-		<Version>2.0.0</Version>
+		<Version>2.1.0</Version>
 		<Authors>Codekali - Jawwad A. Ayyubi</Authors>
 		<Company>Codekali</Company>
 		<Product>Codekali.Net.Config.UI</Product>
 	 <Description>Browser-based GUI for managing appsettings.json configuration files across environments in ASP.NET Core. Tree-view editor with array support, Monaco editor, comment preservation, diff viewer, audit logs, and timestamped backups.</Description>
 		<PackageReleaseNotes>
-2.0.0 replaces 1.3.2 with a single .NET 8 build.
-Breaking changes:
-- The netstandard2.1 assembly is removed. Upgrade older applications before installing.
-- API clients must send access tokens in X-Config-Token. Query-string tokens are unsupported.
-- Audit operations are written by name. Existing numeric records can still be read.
-- A configured authorization policy now guards both the editor page and the API. Run authentication before UseConfigUI.
-Highlights:
-- Bundled offline Monaco editor, keyboard tree navigation, breadcrumbs and saved editor preferences.
-- Schema feedback, validation of submitted raw JSON and optional ASP.NET Core antiforgery protection.
-- Atomic writes, conflict reporting, backup retention, streaming audit updates and daily JSON Lines archives.
+2.1.0
+- Redesigned the dashboard with compact light and dark themes, dedicated Backups navigation and a tabbed Guide.
+- Compare files and copy or move individual keys in either direction. Matching sensitive values stay masked and appear under Show identical.
+- Browse audit history by tree selection or filter file activity by key. Restore a previous value with confirmation.
+- Save on blur remembers its setting. Use Ctrl+Shift+S to save Raw JSON.
+- Improved comment-preserving edits in compact JSON and audit records for arrays and null values.
         </PackageReleaseNotes>
 		<PackageTags>appsettings;monaco;aspnetcore;configuration;management;ui;web-ui;devtools;dotnet;asp.net-core;middleware;json;editor;schema;validation</PackageTags>
 		<PackageProjectUrl>https://codekali.github.io/Codekali.NET.Config.UI/</PackageProjectUrl>
@@ -128,6 +124,7 @@ Highlights:
 	<!-- ═════════════════════════════════════════════════════════════════════════════ -->
 	<ItemGroup>
 		<EmbeddedResource Include="UI/wwwroot/**/*" />
+		<EmbeddedResource Include="../../icon.png" LogicalName="Codekali.Net.Config.UI.UI.wwwroot.icon.png" />
 		<EmbeddedResource Remove="UI/wwwroot/**/*.min.*" />
 		<EmbeddedResource Remove="UI/wwwroot/**/*.map" />
 		<EmbeddedResource Condition="'$(Configuration)' == 'Release'" Include="UI/wwwroot/index.min.html;UI/wwwroot/js/NetConfigUI.min.js;UI/wwwroot/css/NetConfigUI.min.css" />

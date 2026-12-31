@@ -4,7 +4,7 @@ End-to-end UI tests using **Playwright** + **xUnit**. Every test spins up a real
 
 ---
 
-## Release 2.0.0
+## Release 2.1.0
 
 The Release build exercises the minified browser assets and bundled Monaco. The disposable sample server enables antiforgery protection. Navigation tests cover keyboard focus, breadcrumbs, remembered preferences, schema hints and copying errors.
 
@@ -93,10 +93,10 @@ Re-run and Chromium opens visually.
 | `ConfigUIPage.cs` | **Page Object Model** — all selectors in one place |
 | `SidebarAndNavigationTests.cs` | Sidebar file list, env pills, no-file state, nav switching, theme toggle |
 | `CrudOperationTests.cs` | Add key, inline edit (Enter/Escape/blur), delete + confirm modal, search/filter, sensitive masking |
-| `RawEditorTests.cs` | Tree↔Raw toggle, Monaco status badge, Ctrl+S save, Format, invalid JSON rejection |
+| `RawEditorTests.cs` | Tree↔Raw toggle, Monaco status badge, Ctrl+Shift+S save, Format, invalid JSON rejection |
 | `MonacoBundleTests.cs` | Monaco assets served from the app's path prefix, editor boots from the bundled copy, no external CDN request |
 | `Tests/SwapAndDiffTests.cs` | Swap panel key list, copy/move confirm modal, same-source guard; diff table rendering, identical files, reset on nav |
-| `Tests/BackupAndAuditTests.cs` | Sidebar open/close, create backup (default + custom name), diff modal, restore modal, delete backup, audit tab |
+| `Tests/BackupAndAuditTests.cs` | Backups tab, create, compare, restore and delete backups, Tree audit panel, key filter and previous-value restore |
 | `Tests/AdvancedFeatureTests.cs` | Array add/append/delete badge, schema banner dismiss, assertion runner, read-only mode, refresh, welcome stats |
 
 ---

@@ -176,7 +176,10 @@ public sealed class CrudOperationTests(ConfigUITestFixture fixture)
         await ui.SelectFileAsync("appsettings.json");
 
         var toggle = page.Locator("#blur-save-toggle");
+        (await toggle.GetAttributeAsync("aria-checked")).Should().Be("true");
         await toggle.ClickAsync();
+        await page.ReloadAsync();
+        await ui.SelectFileAsync("appsettings.json");
         (await toggle.GetAttributeAsync("aria-checked")).Should().Be("false");
 
         var row = ui.TreeRowByKey("AllowedHosts");
@@ -189,6 +192,12 @@ public sealed class CrudOperationTests(ConfigUITestFixture fixture)
 
         var toastCount = await ui.Toasts.CountAsync();
         toastCount.Should().Be(0, "auto-save is off, blur should not trigger a save");
+        await page.ReloadAsync();
+        await ui.SelectFileAsync("appsettings.json");
+        await toggle.ClickAsync();
+        await page.ReloadAsync();
+        await ui.SelectFileAsync("appsettings.json");
+        (await toggle.GetAttributeAsync("aria-checked")).Should().Be("true");
     }
 
     // ── Delete ────────────────────────────────────────────────────────────

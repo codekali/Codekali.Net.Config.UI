@@ -38,13 +38,14 @@ namespace Codekali.Net.Config.UI.Middleware
             IBackupService backupService,
             ISchemaValidationService schemaValidationService,
             IAssertionRunnerService assertionRunnerService,
-            ILogger<ConfigUIApiHandler> logger)
+            ILogger<ConfigUIApiHandler> logger,
+            ConfigUIOptions? options = null)
         {
             _entries = new EntriesApiHandler(appSettingsService, schemaValidationService, logger);
             _backup = new BackupApiHandler(backupService, logger);
             _swap = new SwapApiHandler(environmentSwapService, logger);
             _schema = new SchemaApiHandler(appSettingsService, schemaValidationService, assertionRunnerService, logger);
-            _audit = new AuditApiHandler(auditService, logger);
+            _audit = new AuditApiHandler(auditService, appSettingsService, options ?? new ConfigUIOptions(), logger);
 
             _fileRoutes = new Dictionary<(string, string), Func<HttpContext, string, Task>>()
             {
@@ -60,6 +61,7 @@ namespace Codekali.Net.Config.UI.Middleware
                 [("DELETE", "entries")] = _entries.DeleteEntryAsync,
                 [("DELETE", "array-item")] = _entries.DeleteArrayItemAsync,   // ← new
                 [("GET", "audit")] = _audit.GetAuditAsync,
+                [("POST", "audit/restore")] = _audit.RestoreAsync,
                 [("GET", "backups/diff")] = _backup.GetBackupDiffAsync,
                 [("DELETE", "backup")] = _backup.DeleteBackupAsync,
                 [("POST", "backup/suggest")] = _backup.GetBackupSuggestAsync,

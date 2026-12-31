@@ -30,8 +30,7 @@ namespace Codekali.Net.Config.UI.Extensions;
 /// the closing brace of the parent object, preserving all surrounding content.
 /// </para>
 /// <para>
-/// For <b>Delete</b> operations we remove the entire property line (key +
-/// value + trailing comma if present) without touching adjacent lines.
+/// Deletion removes the property and its separator, even on a shared line.
 /// </para>
 /// </remarks>
 internal static class JsonCommentPreservingWriter
@@ -65,14 +64,11 @@ internal static class JsonCommentPreservingWriter
             var newValueText = newValueToken.ToString(Formatting.Indented);
             var lineInfo = (IJsonLineInfo)existing;
 
-            // When the last segment is a numeric index the token lives inside
-            // an array — its source line has no ":" separator.
-            // Route to the array-item splice path instead of the key-value path.
-            bool lastSegmentIsIndex = int.TryParse(segments[^1], out _);
-            if (lastSegmentIsIndex)
+            if (existing.Parent is JArray)
                 return SpliceArrayItemValue(originalJson, lineInfo, existing, newValueText);
 
-            return SpliceValue(originalJson, lineInfo, existing, newValueText);
+            var (_, start, end) = PropertyRange(originalJson, (JProperty)existing.Parent!);
+            return originalJson[..start] + newValueText + originalJson[end..];
         }
         else
         {
@@ -133,32 +129,49 @@ internal static class JsonCommentPreservingWriter
     // ── UPDATE: splice new value at exact source position ─────────────────
 
     /// <summary>
-    /// Replaces the text span occupied by <paramref name="existing"/> in
-    /// <paramref name="source"/> with <paramref name="newValueText"/>.
+    /// Newtonsoft records a property's position at its colon. Use this exact
+    /// separator, since siblings and nested objects may share the same line.
     /// </summary>
-    private static string SpliceValue(
-        string source, IJsonLineInfo lineInfo, JToken existing, string newValueText)
+    private static (int Name, int Value, int End) PropertyRange(string source, JProperty property)
     {
-        // Newtonsoft IJsonLineInfo.LinePosition points to the character AFTER
-        // the last character of the token — not the start. We navigate to the
-        // correct line then scan forward past the ':' separator to locate the
-        // value start reliably, regardless of the column offset.
-        int lineBegin = LineStart(source, lineInfo.LineNumber);
+        var info = (IJsonLineInfo)property;
+        int colon = LineColToOffset(source, info.LineNumber, info.LinePosition);
+        if (colon >= source.Length || source[colon] != ':')
+            throw new InvalidOperationException("Cannot locate the property separator.");
 
-        int colon = FindValueColon(source, lineBegin);
-        if (colon < 0) return source;
+        int name = -1;
+        for (int i = 0; i < colon;)
+        {
+            if (source[i] == '"')
+            {
+                name = i;
+                i = SkipString(source, i);
+            }
+            else if (source[i] == '/' && source[i + 1] == '/') i = SkipLineComment(source, i);
+            else if (source[i] == '/' && source[i + 1] == '*') i = SkipBlockComment(source, i);
+            else i++;
+        }
+        if (name < 0 || JsonConvert.DeserializeObject<string>(source[name..SkipString(source, name)]) != property.Name)
+            throw new InvalidOperationException("Cannot locate the property name.");
 
-        int valueStart = colon + 1;
-        while (valueStart < source.Length && source[valueStart] is ' ' or '\t')
-            valueStart++;
+        int start = colon + 1;
+        while (start < source.Length)
+        {
+            if (char.IsWhiteSpace(source[start])) start++;
+            else if (source.AsSpan(start).StartsWith("//")) start = SkipLineComment(source, start);
+            else if (source.AsSpan(start).StartsWith("/*")) start = SkipBlockComment(source, start);
+            else break;
+        }
 
-        int valueEnd = valueStart + MeasureTokenLength(source, valueStart, existing);
-
-        if (existing.Type is JTokenType.Object or JTokenType.Array)
-            valueEnd = FindMatchingClose(source, valueStart);
-
-        return source[..valueStart] + newValueText + source[valueEnd..];
+        int end = source[start] switch
+        {
+            '{' or '[' => FindMatchingClose(source, start),
+            '"' => SkipString(source, start),
+            _ => start + MeasureTokenLength(source, start, property.Value)
+        };
+        return (name, start, end);
     }
+
 
     /// <summary>
     /// Replaces the value of a bare array item (no ":" on its line).
@@ -251,108 +264,33 @@ internal static class JsonCommentPreservingWriter
     /// </summary>
     private static string InsertIntoObject(string source, JObject parentObj, string propertyLine)
     {
-        // Locate the opening '{' of this object by scanning forward from the
-        // start of the line Newtonsoft reports, skipping whitespace and comments.
-        // We use line number only (reliable) and ignore the column (unreliable
-        // when leading comments or BOM are present).
-        var lineInfo = (IJsonLineInfo)parentObj;
-        int lineBegin = LineStart(source, lineInfo.LineNumber);
-        int openOffset = FindOpenBrace(source, lineBegin);
+        var info = (IJsonLineInfo)parentObj;
+        int open = LineColToOffset(source, info.LineNumber, info.LinePosition);
+        if (open >= source.Length || source[open] != '{')
+            throw new InvalidOperationException("Cannot locate the destination object.");
 
-        if (openOffset < 0) return source; // malformed — bail safely
-
-        int closeOffset = FindMatchingClose(source, openOffset);
-
-        // closeOffset points one past the '}' character, so the '}' itself
-        // is at closeOffset - 1.  Walk backward past whitespace/newlines to
-        // find the last real content character, then insert after it.
-        bool hasExistingProperties = parentObj.Count > 0;
-
-        int insertAt = closeOffset - 2; // -1 for '}', -1 to start before it
-        while (insertAt > openOffset && char.IsWhiteSpace(source[insertAt]))
-            insertAt--;
-        insertAt++; // advance past the last real character
-
-        string separator = hasExistingProperties ? "," : string.Empty;
-        string insertion = $"{separator}\n{propertyLine}\n";
-
-        return source[..insertAt] + insertion + source[(closeOffset - 1)..];
+        var last = parentObj.Properties().LastOrDefault();
+        int insertAt = last == null ? open + 1 : PropertyRange(source, last).End;
+        string separator = last == null ? string.Empty : ",";
+        string newline = source.Contains("\r\n") ? "\r\n" : "\n";
+        string suffix = source[insertAt] == '}' ? newline : string.Empty;
+        return source.Insert(insertAt, separator + newline + propertyLine + suffix);
     }
-
-    /// <summary>
-    /// Scans forward from <paramref name="from"/> to find the opening <c>{</c>
-    /// of a JSON object, skipping whitespace, comments, and the property key +
-    /// colon that precedes an object value on the same line (e.g.
-    /// <c>"PaymentGateway": {</c>).
-    /// Returns the offset of the <c>{</c>, or -1 if none is found before a
-    /// line that cannot possibly contain the target brace.
-    /// </summary>
-    private static int FindOpenBrace(string source, int from)
-    {
-        int i = from;
-        while (i < source.Length)
-        {
-            char c = source[i];
-
-            if (c == '{') return i;
-
-            if (char.IsWhiteSpace(c)) { i++; continue; }
-
-            if (c == '/' && i + 1 < source.Length)
-            {
-                if (source[i + 1] == '/') { i = SkipLineComment(source, i); continue; }
-                if (source[i + 1] == '*') { i = SkipBlockComment(source, i); continue; }
-            }
-
-            // A quoted string is either the property key or a string value.
-            // Skip it entirely so we can continue scanning for '{'.
-            if (c == '"') { i = SkipString(source, i); continue; }
-
-            // A colon separates the key from the value — skip it.
-            if (c == ':') { i++; continue; }
-
-            // Any other character (comma, '[', digits, 't', 'f', 'n' for
-            // true/false/null, closing braces) means this line does not
-            // contain an object-value brace — stop searching.
-            break;
-        }
-        return -1;
-    }
-
-    // ── DELETE: remove entire property line ───────────────────────────────
 
     private static string DeleteProperty(string source, JToken target)
     {
-        // The property wraps the value — go up to the JProperty node.
-        var prop = target.Parent as JProperty ?? target as JProperty;
-        if (prop is null) return source;
-
-        var lineInfo = (IJsonLineInfo)prop;
-        int propOffset = LineColToOffset(source, lineInfo.LineNumber, lineInfo.LinePosition);
-
-        // Find the start of the line (include leading whitespace/indent).
-        int lineStart = propOffset;
-        while (lineStart > 0 && source[lineStart - 1] != '\n')
-            lineStart--;
-
-        // Find the end of the line including the newline character.
-        int lineEnd = propOffset;
-        if (target.Type is JTokenType.Object or JTokenType.Array)
-            lineEnd = FindMatchingClose(source, propOffset + prop.Name.Length + 3);
-        else
-            lineEnd = propOffset;
-
-        // Advance to end of the value on this line.
-        while (lineEnd < source.Length && source[lineEnd] != '\n')
-            lineEnd++;
-        if (lineEnd < source.Length) lineEnd++; // consume the '\n'
-
-        var result = source[..lineStart] + source[lineEnd..];
-
-        // Clean up a trailing comma left on the previous property line.
-        result = RemoveTrailingComma(result, lineStart);
-
-        return result;
+        if (target.Parent is not JProperty property) return source;
+        var (start, _, end) = PropertyRange(source, property);
+        while (start > 0 && source[start - 1] is ' ' or '\t') start--;
+        while (end < source.Length && source[end] is ' ' or '\t') end++;
+        if (end < source.Length && source[end] == ',')
+        {
+            end++;
+            if (end < source.Length && source[end] == '\r') end++;
+            if (end < source.Length && source[end] == '\n') end++;
+            return source[..start] + source[end..];
+        }
+        return RemoveTrailingComma(source[..start] + source[end..], start);
     }
 
     // ── String-level helpers ──────────────────────────────────────────────
@@ -401,7 +339,7 @@ internal static class JsonCommentPreservingWriter
     {
         int i = start;
         while (i < source.Length && !char.IsWhiteSpace(source[i])
-               && source[i] != ',' && source[i] != '}' && source[i] != ']')
+               && source[i] != ',' && source[i] != '}' && source[i] != ']' && source[i] != '/')
             i++;
         return i - start;
     }
@@ -439,27 +377,8 @@ internal static class JsonCommentPreservingWriter
     }
 
     /// <summary>
-    /// Finds the key/value separator <c>:</c> starting at <paramref name="from"/>,
-    /// ignoring any <c>:</c> characters inside quoted strings or comments
-    /// (e.g. <c>/* note: x */ "Url": "http://a"</c>). Returns -1 if not found.
+    /// Skips a quoted string including escaped characters.
     /// </summary>
-    private static int FindValueColon(string source, int from)
-    {
-        int i = from;
-        while (i < source.Length)
-        {
-            char c = source[i];
-            if (c == '"') { i = SkipString(source, i); continue; }
-            if (c == '/' && i + 1 < source.Length)
-            {
-                if (source[i + 1] == '/') { i = SkipLineComment(source, i); continue; }
-                if (source[i + 1] == '*') { i = SkipBlockComment(source, i); continue; }
-            }
-            if (c == ':') return i;
-            i++;
-        }
-        return -1;
-    }
 
     private static int SkipString(string s, int i)
     {
@@ -693,16 +612,16 @@ internal static class JsonCommentPreservingWriter
     /// </summary>
     private static string InsertArrayItem(string source, string keyPath, string itemJson)
     {
-        // Locate the array's '[' using the same key-scanning approach as FindOpenBrace.
+        // Locate the array's opening bracket.
         var segments = SplitPath(keyPath);
         var root = Parse(source);
         var arrToken = GetNestedToken(root, segments) as JArray;
         if (arrToken is null) return source;
 
         var lineInfo = (IJsonLineInfo)arrToken;
-        int lineBegin = LineStart(source, lineInfo.LineNumber);
-        int openBracket = FindOpenBracket(source, lineBegin);
-        if (openBracket < 0) return source;
+        int openBracket = LineColToOffset(source, lineInfo.LineNumber, lineInfo.LinePosition);
+        if (openBracket >= source.Length || source[openBracket] != '[')
+            throw new InvalidOperationException("Cannot locate the array.");
 
         int closeBracket = FindMatchingCloseBracket(source, openBracket);
 
@@ -777,9 +696,9 @@ internal static class JsonCommentPreservingWriter
         if (arrToken is null) return source;
 
         var lineInfo = (IJsonLineInfo)arrToken;
-        int lineBegin = LineStart(source, lineInfo.LineNumber);
-        int openBracket = FindOpenBracket(source, lineBegin);
-        if (openBracket < 0) return source;
+        int openBracket = LineColToOffset(source, lineInfo.LineNumber, lineInfo.LinePosition);
+        if (openBracket >= source.Length || source[openBracket] != '[')
+            throw new InvalidOperationException("Cannot locate the array.");
 
         int closeBracket = FindMatchingCloseBracket(source, openBracket);
 
@@ -829,9 +748,9 @@ internal static class JsonCommentPreservingWriter
                 if (source[i + 1] == '*') { i = SkipBlockComment(source, i); continue; }
             }
 
-            // Mark start of item — include the line's leading whitespace.
+            // Consume only indentation. Compact arrays can share a line with other keys.
             int lineStart = i;
-            while (lineStart > 0 && source[lineStart - 1] != '\n') lineStart--;
+            while (lineStart > openBracket + 1 && source[lineStart - 1] is ' ' or '\t') lineStart--;
 
             // Measure the item extent.
             int itemEnd;
@@ -872,27 +791,6 @@ internal static class JsonCommentPreservingWriter
     }
 
     // ── Bracket scanning helpers ──────────────────────────────────────────
-
-    private static int FindOpenBracket(string source, int from)
-    {
-        int i = from;
-        while (i < source.Length)
-        {
-            char c = source[i];
-            if (c == '[') return i;
-            if (char.IsWhiteSpace(c)) { i++; continue; }
-            if (c == '/' && i + 1 < source.Length)
-            {
-                if (source[i + 1] == '/') { i = SkipLineComment(source, i); continue; }
-                if (source[i + 1] == '*') { i = SkipBlockComment(source, i); continue; }
-            }
-            // Skip key name and colon before the '['.
-            if (c == '"') { i = SkipString(source, i); continue; }
-            if (c == ':') { i++; continue; }
-            break;
-        }
-        return -1;
-    }
 
     private static int FindMatchingCloseBracket(string source, int openOffset)
     {
