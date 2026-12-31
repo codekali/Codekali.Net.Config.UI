@@ -7,39 +7,34 @@ on:
   workflow_dispatch:
 
 jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/build.yml
+    with:
+      package: true
+    permissions:
+      contents: read
+
   release:
+    needs: build
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
-    
+
     steps:
-      - uses: actions/checkout@v4
-      
+      - name: Download the tested package and symbols
+        uses: actions/download-artifact@v4
+        with:
+          name: nuget-package
+          path: ./nupkg
+
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: |
-            8.0.x
+          dotnet-version: 8.0.x
 
-      - name: Select .NET 8 SDK
-        run: |
-          dotnet new globaljson --sdk-version 8.0.100 --roll-forward latestFeature
-          dotnet --version
-      
-      - name: Restore dependencies
-        run: dotnet restore Codekali.Net.Config.UI.sln
-      
-      - name: Build release
-        run: dotnet build Codekali.Net.Config.UI.sln --configuration Release --no-restore
-      
-      - name: Test release
-        run: dotnet test tests/Codekali.Net.Config.UI.Tests --configuration Release --no-build
-
-      - name: Pack NuGet package
-        run: dotnet pack src/Codekali.Net.Config.UI/Codekali.Net.Config.UI.csproj --no-build --configuration Release --output ./nupkg
-      
       - name: Authenticate to NuGet using Trusted Publishing
         uses: NuGet/login@v1
         id: nuget-login
@@ -49,4 +44,10 @@ jobs:
       - name: Push to NuGet
         env:
           NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
-        run: dotnet nuget push ./nupkg/Codekali.Net.Config.UI.*.nupkg --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+        run: |
+          packages=(./nupkg/Codekali.Net.Config.UI.*.nupkg)
+          if [[ ${#packages[@]} -ne 1 || ! -f "${packages[0]%.nupkg}.snupkg" ]]; then
+            echo "Expected exactly one package with matching symbols."
+            exit 1
+          fi
+          dotnet nuget push "${packages[0]}" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate

@@ -3,13 +3,20 @@ name: Build
 on:
   push:
     branches:
-      - main
       - develop
       - feature
   pull_request:
     branches:
       - main
       - develop
+  workflow_call:
+    inputs:
+      package:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
 
 jobs:
   build-and-test:
@@ -45,8 +52,22 @@ jobs:
       - name: Build solution
         run: dotnet build Codekali.Net.Config.UI.sln --configuration Release --no-restore
 
-      - name: Run unit tests
+      - name: Run unit and comment preservation tests
         run: dotnet test tests/Codekali.Net.Config.UI.Tests/Codekali.Net.Config.UI.Tests.csproj --configuration Release --no-build --logger "trx;LogFileName=results.trx" --results-directory ./TestResults
+
+      - name: Pack the tested .NET 8 Linux build
+        if: inputs.package && matrix.os == 'ubuntu-latest' && matrix.dotnet-version == '8.0.x'
+        run: dotnet pack src/Codekali.Net.Config.UI/Codekali.Net.Config.UI.csproj --no-build --configuration Release --output ./nupkg
+
+      - name: Save NuGet package and symbols
+        if: inputs.package && matrix.os == 'ubuntu-latest' && matrix.dotnet-version == '8.0.x'
+        uses: actions/upload-artifact@v4
+        with:
+          name: nuget-package
+          path: |
+            ./nupkg/Codekali.Net.Config.UI.*.nupkg
+            ./nupkg/Codekali.Net.Config.UI.*.snupkg
+          if-no-files-found: error
 
       - name: Upload test results
         if: always()

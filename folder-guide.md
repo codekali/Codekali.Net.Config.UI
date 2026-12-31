@@ -13,7 +13,7 @@ Use `Codekali.Net.Config.UI.sln` for builds and the project under `src` for pack
 | `samples/SampleWebApp` | Development host and test application |
 | `tests/Codekali.Net.Config.UI.Tests` | Service and HTTP handler tests |
 | `tests/Codekali.Net.Config.UI.UITests` | Playwright tests and disposable file fixtures |
-| `.github/workflows` | Build matrix, comment tests and NuGet release workflow |
+| `.github/workflows` | Build matrix including comment tests. Pushes to `main` reuse the matrix and publish the tested .NET 8 Linux package after all jobs pass. |
 | `nupkg` | Local packages and symbols, excluded from Git. Select the 2.1.0 pair explicitly |
 
 See [Contributing](CONTRIBUTING.md) for commands and [the project overview](README.md) for setup.
