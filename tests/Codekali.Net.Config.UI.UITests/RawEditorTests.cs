@@ -130,7 +130,7 @@ public sealed class RawEditorTests(ConfigUITestFixture fixture)
         var updated = current.TrimEnd().TrimEnd('}') + ",\n  \"SavedViaRaw\": true\n}";
         await ui.SetMonacoContentAsync(updated);
 
-        await page.GetByTitle("Save (Ctrl+S)").ClickAsync();
+        await page.GetByTitle("Save (Ctrl+Shift+S)").ClickAsync();
         await ui.SuccessToast.WaitForAsync(new LocatorWaitForOptions { Timeout = 6000 });
     }
 
@@ -145,12 +145,27 @@ public sealed class RawEditorTests(ConfigUITestFixture fixture)
 
         await ui.SetMonacoContentAsync("{ this is not valid JSON !!!}");
 
-        await page.GetByTitle("Save (Ctrl+S)").ClickAsync();
+        await page.GetByTitle("Save (Ctrl+Shift+S)").ClickAsync();
         await ui.ErrorToast.WaitForAsync(new LocatorWaitForOptions { Timeout = 5000 });
     }
 
     [Fact]
-    public async Task CtrlS_Shortcut_TriggersSave()
+    public async Task ReturningViaSelectedFile_PreservesRawDraft()
+    {
+        var page = await fixture.NewPageAsync();
+        var ui = new ConfigUIPage(page);
+        await ui.SelectFileAsync("appsettings.json");
+        await SwitchToRawAndWaitAsync(page, ui);
+        const string draft = "{\"Unsaved\":true}";
+        await ui.SetMonacoContentAsync(draft);
+        await ui.NavGuide.ClickAsync();
+        await ui.ActiveFileItem.ClickAsync();
+        await ui.RawView.WaitForAsync();
+        (await ui.GetMonacoContentAsync()).Should().Be(draft);
+    }
+
+    [Fact]
+    public async Task CtrlShiftS_SavesRawJson_AndCtrlSLeavesItUntouched()
     {
         var page = await fixture.NewPageAsync();
         var ui = new ConfigUIPage(page);
@@ -158,10 +173,18 @@ public sealed class RawEditorTests(ConfigUITestFixture fixture)
         await ui.SelectFileAsync("appsettings.json");
         await SwitchToRawAndWaitAsync(page, ui);
 
-        // Focus the Monaco editor then send Ctrl+S.
+        var saves = 0;
+        page.Request += (_, request) =>
+        {
+            if (request.Method == "PUT" && request.Url.EndsWith("/raw"))
+                Interlocked.Increment(ref saves);
+        };
         await ui.MonacoContainer.ClickAsync();
         await page.Keyboard.PressAsync("Control+s");
+        saves.Should().Be(0);
+        await page.Keyboard.PressAsync("Control+Shift+s");
         await ui.SuccessToast.WaitForAsync(new LocatorWaitForOptions { Timeout = 5000 });
+        saves.Should().Be(1);
     }
 
     // ── Format ────────────────────────────────────────────────────────────

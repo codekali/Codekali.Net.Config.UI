@@ -134,7 +134,7 @@ internal sealed class AppSettingsService(
             var (root, loadError) = await LoadRootForReadAsync(fileName, ct).ConfigureAwait(false);
             if (root is null) return OperationResult.Failure(loadError!);
 
-            if (JsonPatchHelper.GetNode(root, keyPath) is not null)
+            if (JsonPatchHelper.TryGetNode(root, keyPath, out _))
                 return OperationResult.Failure(
                     $"Key '{keyPath}' already exists in '{fileName}'. Use Update to change its value.");
 
@@ -170,12 +170,12 @@ internal sealed class AppSettingsService(
             var (root, loadError) = await LoadRootForReadAsync(fileName, ct).ConfigureAwait(false);
             if (root is null) return OperationResult.Failure(loadError!);
 
-            if (JsonPatchHelper.GetNode(root, keyPath) is null)
+            if (!JsonPatchHelper.TryGetNode(root, keyPath, out var current))
                 return OperationResult.Failure(
                     $"Key '{keyPath}' does not exist in '{fileName}'. Use Add to create it.");
 
-            var oldVal = JsonPatchHelper.GetNode(root, keyPath)?.ToJsonString();
-            if (oldVal is not null && oldVal.Equals(jsonValue)) return OperationResult.Success();
+            var oldVal = current?.ToJsonString() ?? "null";
+            if (oldVal == jsonValue) return OperationResult.Success();
             var result = await PersistMutationAsync(
                 fileName,
                 raw => JsonCommentPreservingWriter.SetValue(raw, keyPath, jsonValue),
@@ -208,11 +208,11 @@ internal sealed class AppSettingsService(
             var (root, loadError) = await LoadRootForReadAsync(fileName, ct).ConfigureAwait(false);
             if (root is null) return OperationResult.Failure(loadError!);
 
-            if (JsonPatchHelper.GetNode(root, keyPath) is null)
+            if (!JsonPatchHelper.TryGetNode(root, keyPath, out var current))
                 return OperationResult.Failure(
                     $"Key '{keyPath}' does not exist in '{fileName}'.");
 
-            var oldVal = JsonPatchHelper.GetNode(root, keyPath)?.ToJsonString();
+            var oldVal = current?.ToJsonString() ?? "null";
             var result = await PersistMutationAsync(
                 fileName,
                 raw => JsonCommentPreservingWriter.RemoveKey(raw, keyPath),
@@ -385,19 +385,19 @@ internal sealed class AppSettingsService(
         if (!string.IsNullOrWhiteSpace(oldRaw))
             oldRoot = JsonPatchHelper.ParseObject(oldRaw);
 
-        var newFlat = JsonPatchHelper.Flatten(newRoot, maskSensitive: false);
+        var newFlat = JsonPatchHelper.Flatten(newRoot, expandArrays: false);
         var oldFlat = oldRoot is not null
-            ? JsonPatchHelper.Flatten(oldRoot, maskSensitive: false)
+            ? JsonPatchHelper.Flatten(oldRoot, expandArrays: false)
             : new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
 
         // Keys added or updated
         foreach (var (key, newVal) in newFlat)
         {
-            oldFlat.TryGetValue(key, out var oldVal);
-            if (oldVal == newVal) continue;   // unchanged
+            var oldVal = oldFlat.TryGetValue(key, out var value) ? value ?? "null" : null;
+            if (oldVal == (newVal ?? "null")) continue;   // unchanged
 
             var op = oldFlat.ContainsKey(key) ? AuditOperation.Update : AuditOperation.Add;
-            await auditService.RecordAsync(fileName, op, key, oldVal, newVal, ct)
+            await auditService.RecordAsync(fileName, op, key, oldVal, newVal ?? "null", ct)
                 .ConfigureAwait(false);
         }
 
@@ -405,7 +405,7 @@ internal sealed class AppSettingsService(
         foreach (var (key, oldVal) in oldFlat)
         {
             if (!newFlat.ContainsKey(key))
-                await auditService.RecordAsync(fileName, AuditOperation.Delete, key, oldVal, null, ct)
+                await auditService.RecordAsync(fileName, AuditOperation.Delete, key, oldVal ?? "null", null, ct)
                     .ConfigureAwait(false);
         }
     }
@@ -425,6 +425,9 @@ internal sealed class AppSettingsService(
                 return OperationResult.Failure(
                     $"'{keyPath}' already exists and is not an array. Use Update to replace it.");
 
+            var oldValue = existing?.ToJsonString();
+            var updated = existing as JsonArray ?? new JsonArray();
+            updated.Add(JsonNode.Parse(jsonValue));
             var result = await PersistMutationAsync(fileName, raw =>
             {
                 var (result, error) = JsonCommentPreservingWriter.AppendToArray(raw, keyPath, jsonValue);
@@ -432,7 +435,10 @@ internal sealed class AppSettingsService(
                 return result;
             }, ct).ConfigureAwait(false);
             if (result.IsSuccess)
-                await auditService.RecordAsync(fileName, AuditOperation.Update, keyPath, null, jsonValue, ct);
+            {
+                var operation = existing == null ? AuditOperation.Add : AuditOperation.Update;
+                await auditService.RecordAsync(fileName, operation, keyPath, oldValue, updated.ToJsonString(), ct);
+            }
             return result;
 
         }
@@ -461,7 +467,7 @@ internal sealed class AppSettingsService(
                 return OperationResult.Failure(
                     $"Index {index} is out of range (array has {arr.Count} items).");
 
-            var oldVal = JsonPatchHelper.GetNode(root, keyPath)?.ToJsonString();
+            var oldVal = arr.ToJsonString();
             var result = await PersistMutationAsync(fileName, raw =>
             {
                 var (result, error) = JsonCommentPreservingWriter.RemoveFromArray(raw, keyPath, index);
@@ -469,7 +475,10 @@ internal sealed class AppSettingsService(
                 return result;
             }, ct).ConfigureAwait(false);
             if (result.IsSuccess)
-                await auditService.RecordAsync(fileName, AuditOperation.Update, keyPath, oldVal, null, ct);
+            {
+                arr.RemoveAt(index);
+                await auditService.RecordAsync(fileName, AuditOperation.Update, keyPath, oldVal, arr.ToJsonString(), ct);
+            }
             return result;
 
         }

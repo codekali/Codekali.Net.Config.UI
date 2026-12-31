@@ -48,6 +48,10 @@ dotnet pack src/Codekali.Net.Config.UI -c Release --no-build -o nupkg -p:Reposit
 
 ## Version History
 
+### v2.1.0
+
+The dashboard combines comparison and transfers, adds a dedicated Backups tab and brings audit history and value restoration into Tree view. See [Changes in 2.1.0](src/Codekali.Net.Config.UI/docs/README.md#changes-in-210).
+
 ### v2.0.0
 
 See the [2.0.0 release checklist](REVIEW_AND_RELEASE_PLAN.md) for changes and local verification.
@@ -64,7 +68,7 @@ See the [2.0.0 release checklist](REVIEW_AND_RELEASE_PLAN.md) for changes and lo
 - **Change Audit Log** — append-only `.audit.json` per file; Audit sidebar tab; optional `ILogger` forwarding
 
 ### v1.1.x
-- **Monaco Editor** — VS Code engine; JSON highlighting, bracket matching, schema autocomplete, `Ctrl+S`
+- **Monaco Editor** — VS Code engine; JSON highlighting, bracket matching, schema autocomplete, `Ctrl+Shift+S`
 - **Comment Preservation** — `//` and `/* */` survive all write operations via `JsonCommentPreservingWriter`
 - **ASP.NET Core Identity Authorization** — `AuthorizationPolicy` option works with any identity provider
 - **Hot Reload Detection** — `FileSystemWatcher`-backed banner on external file changes

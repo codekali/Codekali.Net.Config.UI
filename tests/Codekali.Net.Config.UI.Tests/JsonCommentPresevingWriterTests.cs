@@ -6,6 +6,35 @@ namespace Codekali.Net.Config.UI.Tests;
 
 public class JsonCommentPreservingWriterTests
 {
+    [Fact]
+    public void CompactArrays_EditOnlyTheRequestedArray()
+    {
+        const string json = """{"Other":[3],"Items":[1],"Count":null}""";
+        var (added, error) = JsonCommentPreservingWriter.AppendToArray(json, "Items", "2");
+        error.Should().BeNull();
+        var root = JsonCommentPreservingWriter.Parse(added);
+        root["Items"]![1]!.ToString().Should().Be("2");
+        root["Other"]!.Count().Should().Be(1);
+        var (removed, removeError) = JsonCommentPreservingWriter.RemoveFromArray(json, "Items", 0);
+        removeError.Should().BeNull();
+        JsonCommentPreservingWriter.Parse(removed)["Items"]!.Count().Should().Be(0);
+    }
+
+    [Fact]
+    public void CompactTransfers_PreserveSiblingValuesAndComments()
+    {
+        const string json = """{"Port":1,"Log":{"Level":"Debug","Flag":true},"Retry":3,"Urls":["a"]}""";
+        var updated = JsonCommentPreservingWriter.SetValue(json, "Log:Level", "\"Info\"");
+        updated.Should().Be(json.Replace("Debug", "Info"));
+        var removed = JsonCommentPreservingWriter.RemoveKey(updated, "Retry");
+        removed.Should().Be(updated.Replace("\"Retry\":3,", ""));
+        var added = JsonCommentPreservingWriter.SetValue(removed, "Log:Limit", "5");
+        JsonCommentPreservingWriter.Parse(added)["Log"]!["Limit"]!.ToString().Should().Be("5");
+        JsonCommentPreservingWriter.RemoveKey("""{"Only":1}""", "Only").Should().Be("{}");
+        var commented = JsonCommentPreservingWriter.RemoveKey("""{"a":1,/* keep */"b":2,"c":3}""", "b");
+        commented.Should().Be("""{"a":1,/* keep */"c":3}""");
+    }
+
     private const string SimpleJson = """
         {
           "Logging": {

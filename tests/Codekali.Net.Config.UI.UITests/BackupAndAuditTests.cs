@@ -7,69 +7,26 @@ namespace Codekali.Net.Config.UI.UITests;
 [Collection("ConfigUI")]
 public sealed class BackupAndAuditTests(ConfigUITestFixture fixture)
 {
-    // ── Helper: open sidebar ──────────────────────────────────────────────
-    private static async Task OpenSidebarAsync(IPage page, ConfigUIPage ui, string fileName)
+    private static async Task OpenBackupsAsync(ConfigUIPage ui, string file)
     {
-        await ui.SelectFileAsync(fileName);
-        // The Audits and Backups button is in toolbar-row2 which is only visible
-        // after a file is selected — wait for it before clicking.
-        await ui.BackupsButton.WaitForAsync(new LocatorWaitForOptions
-        {
-            State = WaitForSelectorState.Visible
-        });
+        await ui.SelectFileAsync(file);
         await ui.BackupsButton.ClickAsync();
-        await ui.RightSidebar.WaitForAsync(new LocatorWaitForOptions
-        {
-            State = WaitForSelectorState.Visible,
-            Timeout = 4000
-        });
-    }
-
-    // ── Sidebar open / close ──────────────────────────────────────────────
-
-    [Fact]
-    public async Task BackupsButton_NoFileSelected_ShowsWarning()
-    {
-        var page = await fixture.NewPageAsync();
-        new ConfigUIPage(page);
-
-        // Do NOT select a file — button is hidden (toolbar not visible).
-        // Trigger the guard by calling it via JS directly.
-        await page.EvaluateAsync("() => window.openRightSidebar()");
-
-        var warnToast = page.Locator(".toast.warn");
-        await warnToast.WaitForAsync(new LocatorWaitForOptions { Timeout = 4000 });
-        (await warnToast.InnerTextAsync()).Should().ContainAny("Select", "file");
+        await ui.BackupsView.WaitForAsync();
+        (await ui.Page.Locator("#backup-file").InputValueAsync()).Should().Be(file);
     }
 
     [Fact]
-    public async Task BackupsButton_WithFileSelected_OpensSidebar()
+    public async Task Backups_FilePickerWorksWithoutEditorSelection()
     {
         var page = await fixture.NewPageAsync();
         var ui = new ConfigUIPage(page);
-
-        await OpenSidebarAsync(page, ui, "appsettings.json");
-
-        await ui.RightSidebar.WaitForAsync(new LocatorWaitForOptions
-        {
-            State = WaitForSelectorState.Visible
-        });
-    }
-
-    [Fact]
-    public async Task CloseButton_HidesSidebar()
-    {
-        var page = await fixture.NewPageAsync();
-        var ui = new ConfigUIPage(page);
-
-        await OpenSidebarAsync(page, ui, "appsettings.json");
-        await page.GetByTitle("Close").ClickAsync();
-
-        await ui.RightSidebar.WaitForAsync(new LocatorWaitForOptions
-        {
-            State = WaitForSelectorState.Hidden,
-            Timeout = 3000
-        });
+        await ui.BackupsButton.ClickAsync();
+        await page.Locator("#backup-file").SelectOptionAsync("appsettings.Production.json");
+        await ui.NewBackupButton.ClickAsync();
+        (await ui.ModalBody.InnerTextAsync()).Should().Contain("appsettings.Production.json");
+        await ui.ModalCancelButton.ClickAsync();
+        await ui.SelectFileAsync("appsettings.json");
+        (await ui.BackupsView.IsVisibleAsync()).Should().BeFalse();
     }
 
     // ── Create backup ─────────────────────────────────────────────────────
@@ -80,7 +37,7 @@ public sealed class BackupAndAuditTests(ConfigUITestFixture fixture)
         var page = await fixture.NewPageAsync();
         var ui = new ConfigUIPage(page);
 
-        await OpenSidebarAsync(page, ui, "appsettings.json");
+        await OpenBackupsAsync(ui, "appsettings.json");
 
         await ui.NewBackupButton.ClickAsync();
         await ui.ModalBackdrop.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
@@ -102,7 +59,7 @@ public sealed class BackupAndAuditTests(ConfigUITestFixture fixture)
         var page = await fixture.NewPageAsync();
         var ui = new ConfigUIPage(page);
 
-        await OpenSidebarAsync(page, ui, "appsettings.Development.json");
+        await OpenBackupsAsync(ui, "appsettings.Development.json");
 
         await ui.NewBackupButton.ClickAsync();
         await ui.ModalBackdrop.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
@@ -132,7 +89,7 @@ public sealed class BackupAndAuditTests(ConfigUITestFixture fixture)
         var page = await fixture.NewPageAsync();
         var ui = new ConfigUIPage(page);
 
-        await OpenSidebarAsync(page, ui, "appsettings.json");
+        await OpenBackupsAsync(ui, "appsettings.json");
 
         // Create a backup first.
         await ui.NewBackupButton.ClickAsync();
@@ -158,7 +115,7 @@ public sealed class BackupAndAuditTests(ConfigUITestFixture fixture)
         var page = await fixture.NewPageAsync();
         var ui = new ConfigUIPage(page);
 
-        await OpenSidebarAsync(page, ui, "appsettings.json");
+        await OpenBackupsAsync(ui, "appsettings.json");
 
         await ui.NewBackupButton.ClickAsync();
         await ui.ModalBackdrop.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
@@ -183,7 +140,7 @@ public sealed class BackupAndAuditTests(ConfigUITestFixture fixture)
         var page = await fixture.NewPageAsync();
         var ui = new ConfigUIPage(page);
 
-        await OpenSidebarAsync(page, ui, "appsettings.Production.json");
+        await OpenBackupsAsync(ui, "appsettings.Production.json");
 
         // Create one backup.
         await ui.NewBackupButton.ClickAsync();
@@ -214,121 +171,95 @@ public sealed class BackupAndAuditTests(ConfigUITestFixture fixture)
         countAfter.Should().Be(countBefore - 1);
     }
 
-    // ── Audit tab ─────────────────────────────────────────────────────────
-
     [Fact]
-    public async Task AuditTab_ShowsEntriesAfterEdit()
+    public async Task Audit_FollowsSelection_RestoresValueAndRecordsChange()
     {
         var page = await fixture.NewPageAsync();
         var ui = new ConfigUIPage(page);
-
-        // Make an edit first.
         await ui.SelectFileAsync("appsettings.Development.json");
-        await ui.AddKeyAsync("AuditTestKey", "\"hello\"");
-
-        await ui.BackupsButton.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
-        await ui.BackupsButton.ClickAsync();
-        await ui.RightSidebar.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
-        await ui.AuditTab.ClickAsync();
-
-        await page.WaitForTimeoutAsync(600);
-
-        var auditContent = await ui.AuditList.InnerTextAsync();
-        auditContent.Should().ContainAny(
-            "AuditTestKey", "Add", "Update", "disabled", "Enable");
+        await ui.TreeRowByKey("FeatureFlags").ClickAsync();
+        await ui.EditKeyAsync("MaxItems", "120");
+        await page.Locator("[data-was='was 100']").WaitForAsync();
+        await ui.AuditToggle.ClickAsync();
+        await ui.AuditList.GetByText("120", new() { Exact = true }).WaitForAsync();
+        await ui.TreeRowByKey("EnableDarkMode").ClickAsync();
+        (await ui.AuditList.InnerTextAsync()).Should().Contain("No changes recorded");
+        await ui.TreeRowByKey("FeatureFlags").ClickAsync();
+        await ui.AuditList.GetByText("FeatureFlags:MaxItems").WaitForAsync();
+        await ui.AuditList.GetByTitle("Restore previous value").ClickAsync();
+        (await ui.ModalBody.InnerTextAsync()).Should().Contain("100");
+        await ui.ModalConfirmButton.ClickAsync();
+        await page.GetByText("Previous value restored").WaitForAsync();
+        await page.WaitForFunctionAsync("() => document.querySelectorAll('#audit-list tbody tr').length === 2");
+        var cells = ui.AuditList.Locator("tbody tr").First.Locator("td");
+        (await cells.Nth(3).InnerTextAsync()).Should().Be("120");
+        (await cells.Nth(4).InnerTextAsync()).Should().Be("100");
+        await page.GetByTitle("Refresh audit log").ClickAsync();
+        await ui.SuccessToast.First.WaitForAsync(new() { State = WaitForSelectorState.Hidden });
+        // Selecting the section for its history collapsed the children.
+        await ui.TreeRowByKey("FeatureFlags").ClickAsync();
+        await ui.EditKeyAsync("EnableDarkMode", "false");
+        await page.Locator("[data-was='was true']").WaitForAsync();
+        await page.Locator("#audit-file").ClickAsync();
+        var filter = page.Locator("#audit-key-filter");
+        await filter.Locator("option").Nth(2).WaitForAsync(new() { State = WaitForSelectorState.Attached });
+        (await filter.Locator("option").AllTextContentsAsync()).Should().Equal(
+            "All keys", "FeatureFlags:EnableDarkMode", "FeatureFlags:MaxItems");
+        await filter.SelectOptionAsync("FeatureFlags:MaxItems");
+        (await ui.AuditList.Locator("tbody tr").CountAsync()).Should().Be(2);
+        (await ui.AuditList.InnerTextAsync()).Should().NotContain("EnableDarkMode");
+        await filter.SelectOptionAsync("");
+        (await ui.AuditList.Locator("tbody tr").CountAsync()).Should().Be(3);
+        await page.Locator("#audit-selected").ClickAsync();
+        (await filter.IsVisibleAsync()).Should().BeFalse();
+        (await ui.AuditList.Locator("tbody tr").CountAsync()).Should().Be(1);
+        await ui.AuditToggle.ClickAsync();
+        (await ui.AuditList.IsVisibleAsync()).Should().BeFalse();
     }
 
     [Fact]
-    public async Task AuditTab_OperationBadges_UseTheExpectedColours()
+    public async Task Audit_FileActivity_RestoresDeletedKeyWithoutExposingSecret()
     {
         var page = await fixture.NewPageAsync();
         var ui = new ConfigUIPage(page);
-
-        await ui.SelectFileAsync("appsettings.Development.json");
-        await ui.AddKeyAsync("BadgeColourKey", "\"hello\"");
-
-        await ui.BackupsButton.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
-        await ui.BackupsButton.ClickAsync();
-        await ui.RightSidebar.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
-        await ui.AuditTab.ClickAsync();
-
-        await page.WaitForTimeoutAsync(600);
-
-        // The operation badge colour comes from a lookup keyed on the wire
-        // format ("add", "update", ...). If the client key casing drifts from
-        // the API's camelCase enum names, every badge silently falls back to
-        // the default grey (--text2) and the Audit panel loses its only visual
-        // signal for distinguishing an Add from a Delete.
-        //
-        // Rather than hard-coding the fallback grey (which differs between the
-        // dark and light themes), assert that no badge resolves to it.
-        // The badges live inside collapsed audit groups, so expand the first
-        // group before inspecting them.
-        var groupHeader = ui.AuditList.Locator(".audit-group-header").First;
-        await groupHeader.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
-        await groupHeader.ClickAsync();
-
-        var badges = ui.AuditOperationBadges;
-        await badges.First.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
-
-        var count = await badges.CountAsync();
-        count.Should().BeGreaterThan(0);
-
-        for (var i = 0; i < count; i++)
-        {
-            var badge = badges.Nth(i);
-            var text = (await badge.InnerTextAsync()).Trim();
-            var colour = await badge.EvaluateAsync<string>(
-                "el => getComputedStyle(el).color");
-
-            text.Should().NotBeEmpty();
-
-            // --text2 is the fallback used when the lookup misses. It is the
-            // only colour no operation is ever assigned, so no badge may
-            // resolve to it.
-            colour.Should().NotBe("rgb(136, 153, 170)"); // dark theme --text2
-            colour.Should().NotBe("rgb(100, 116, 139)"); // light theme --text2
-        }
+        await ui.SelectFileAsync("appsettings.json");
+        await ui.AddKeyAsync("ApiToken", "\"sensitive-test-value\"");
+        await ui.TreeRowByKey("ApiToken").WaitForAsync();
+        await ui.SuccessToast.First.WaitForAsync(new() { State = WaitForSelectorState.Hidden });
+        await ui.DeleteKeyAsync("ApiToken");
+        await ui.AuditToggle.ClickAsync();
+        await page.Locator("#audit-file").ClickAsync();
+        await ui.AuditList.GetByTitle("Restore previous value").WaitForAsync();
+        await page.Locator("#audit-key-filter").SelectOptionAsync("ApiToken");
+        (await ui.AuditList.InnerTextAsync()).Should().NotContain("sensitive-test-value");
+        await ui.AuditList.GetByTitle("Restore previous value").ClickAsync();
+        (await ui.ModalBody.InnerTextAsync()).Should().NotContain("sensitive-test-value");
+        await ui.ModalConfirmButton.ClickAsync();
+        await ui.TreeRowByKey("ApiToken").WaitForAsync();
+        File.ReadAllText(Path.Combine(fixture.ConfigDirectory, "appsettings.json")).Should().Contain("sensitive-test-value");
     }
 
     [Fact]
-    public async Task AuditTab_RefreshButton_ReloadsEntries()
+    public async Task Audit_RemembersSizeAndExpansion_OnlyVisibleInTree()
     {
         var page = await fixture.NewPageAsync();
         var ui = new ConfigUIPage(page);
-
-        await OpenSidebarAsync(page, ui, "appsettings.json");
-        await ui.AuditTab.ClickAsync();
-        await page.WaitForTimeoutAsync(400);
-
-        // Scope to the audit panel — several panels render a "↻ Refresh" button.
-        var refreshBtn = page.Locator("#rs-panel-audit").GetByText("↻ Refresh");
-        await refreshBtn.ClickAsync();
-        await page.WaitForTimeoutAsync(600);
-
-        var errorToastCount = await ui.ErrorToast.CountAsync();
-        errorToastCount.Should().Be(0);
-    }
-
-    // ── Tab switching ─────────────────────────────────────────────────────
-
-    [Fact]
-    public async Task TabSwitch_BackupsToAudit_TogglesActiveClass()
-    {
-        var page = await fixture.NewPageAsync();
-        var ui = new ConfigUIPage(page);
-
-        await OpenSidebarAsync(page, ui, "appsettings.json");
-
-        var backupsTabClasses = await ui.BackupsTab.GetAttributeAsync("class");
-        backupsTabClasses.Should().Contain("active");
-
-        await ui.AuditTab.ClickAsync();
-
-        var auditTabClasses = await ui.AuditTab.GetAttributeAsync("class");
-        auditTabClasses.Should().Contain("active");
-
-        backupsTabClasses = await ui.BackupsTab.GetAttributeAsync("class");
-        backupsTabClasses.Should().NotContain("active");
+        await ui.SelectFileAsync("appsettings.json");
+        await ui.AuditToggle.ClickAsync();
+        var divider = page.Locator("#audit-resizer");
+        await divider.PressAsync("ArrowUp");
+        var height = await divider.GetAttributeAsync("aria-valuenow");
+        await page.ReloadAsync();
+        await ui.SelectFileAsync("appsettings.json");
+        await ui.AuditList.WaitForAsync();
+        (await divider.GetAttributeAsync("aria-valuenow")).Should().Be(height);
+        await ui.RawToggle.ClickAsync();
+        await ui.RawView.WaitForAsync();
+        (await ui.AuditToggle.IsVisibleAsync()).Should().BeFalse();
+        (await ui.AuditList.IsVisibleAsync()).Should().BeFalse();
+        (await divider.IsVisibleAsync()).Should().BeFalse();
+        await ui.TreeToggle.ClickAsync();
+        await ui.AuditList.WaitForAsync();
+        (await divider.GetAttributeAsync("aria-valuenow")).Should().Be(height);
     }
 }

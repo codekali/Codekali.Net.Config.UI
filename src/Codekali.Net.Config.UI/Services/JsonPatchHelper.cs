@@ -71,27 +71,31 @@ internal static class JsonPatchHelper
     /// Numeric segments navigate into arrays by index (e.g. <c>Cors:Origins:0</c>).
     /// Returns null if any segment is not found.
     /// </summary>
-    public static JsonNode? GetNode(JsonObject root, string path)
+    public static JsonNode? GetNode(JsonObject root, string path) =>
+        TryGetNode(root, path, out var node) ? node : null;
+
+    // A JSON null is a stored value, distinct from an absent key.
+    public static bool TryGetNode(JsonObject root, string path, out JsonNode? current)
     {
         var segments = SplitPath(path);
-        JsonNode? current = root;
+        current = root;
 
         foreach (var segment in segments)
         {
             if (current is JsonObject obj)
             {
-                if (!obj.TryGetPropertyValue(segment, out var next)) return null;
+                if (!obj.TryGetPropertyValue(segment, out var next)) return false;
                 current = next;
             }
             else if (current is JsonArray arr && int.TryParse(segment, out var idx))
             {
-                if (idx < 0 || idx >= arr.Count) return null;
+                if (idx < 0 || idx >= arr.Count) return false;
                 current = arr[idx];
             }
-            else return null;
+            else return false;
         }
 
-        return current;
+        return true;
     }
 
     /// <summary>
@@ -147,15 +151,16 @@ internal static class JsonPatchHelper
     /// When true, values whose key name matches a sensitive pattern are replaced with
     /// <c>"***"</c>. Use for diff display; never for copy/move operations.
     /// </param>
-    public static Dictionary<string, string?> Flatten(JsonObject root, bool maskSensitive = false)
+    /// <param name="expandArrays">False for audit records so a previous array can be restored as a unit.</param>
+    public static Dictionary<string, string?> Flatten(JsonObject root, bool maskSensitive = false, bool expandArrays = true)
     {
         var result = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
-        FlattenNode(root, string.Empty, result, maskSensitive);
+        FlattenNode(root, string.Empty, result, maskSensitive, expandArrays);
         return result;
     }
 
     private static void FlattenNode(
-        JsonNode? node, string prefix, Dictionary<string, string?> result, bool maskSensitive)
+        JsonNode? node, string prefix, Dictionary<string, string?> result, bool maskSensitive, bool expandArrays)
     {
         switch (node)
         {
@@ -163,11 +168,11 @@ internal static class JsonPatchHelper
                 foreach (var kvp in obj)
                 {
                     var key = string.IsNullOrEmpty(prefix) ? kvp.Key : $"{prefix}:{kvp.Key}";
-                    FlattenNode(kvp.Value, key, result, maskSensitive);
+                    FlattenNode(kvp.Value, key, result, maskSensitive, expandArrays);
                 }
                 break;
 
-            case JsonArray arr:
+            case JsonArray arr when expandArrays:
                 // Emit each array element as a separate key with its numeric index.
                 // This enables test assertions like ContainsKey("CorsSettings:AllowedOrigins:0").
                 for (var i = 0; i < arr.Count; i++)
@@ -355,6 +360,26 @@ internal static class JsonPatchHelper
         }
 
         return false;
+    }
+
+    // Section and array edits may contain secrets beneath an ordinary key.
+    public static bool ContainsSecret(string? json)
+    {
+        if (json?.TrimStart() is not (['{', ..] or ['[', ..])) return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            return Sensitive(doc.RootElement);
+        }
+        catch (JsonException) { return true; }
+
+        static bool Sensitive(JsonElement value) => value.ValueKind switch
+        {
+            JsonValueKind.Object => value.EnumerateObject().Any(p =>
+                IsSensitiveKey(p.Name) || Sensitive(p.Value)),
+            JsonValueKind.Array => value.EnumerateArray().Any(Sensitive),
+            _ => false
+        };
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────

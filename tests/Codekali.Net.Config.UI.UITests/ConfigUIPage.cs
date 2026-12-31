@@ -19,7 +19,6 @@ public sealed class ConfigUIPage(IPage page)
     public ILocator ActiveFileItem => Page.Locator("#file-list .file-item.active");
     public ILocator RefreshFilesButton => Page.Locator("#file-list").Locator("..").GetByTitle("Refresh list");
 
-    public ILocator NavEditor => Page.Locator("#nav-editor");
     public ILocator NavSwap => Page.Locator("#nav-swap");
     public ILocator NavDiff => Page.Locator("#nav-diff");
     public ILocator NavTests => Page.Locator("#nav-tests");
@@ -34,7 +33,7 @@ public sealed class ConfigUIPage(IPage page)
     public ILocator TreeToggle => Page.Locator("#toggle-tree");
     public ILocator RawToggle => Page.Locator("#toggle-raw");
     public ILocator AddKeyButton => Page.Locator("#add-btn");
-    public ILocator BackupsButton => Page.Locator("#backup-btn");
+    public ILocator BackupsButton => Page.Locator("#nav-backups");
     public ILocator RefreshFileButton => Page.GetByTitle("Re-fetch this file from disk");
 
     // ── No-file state ─────────────────────────────────────────────────────
@@ -105,18 +104,16 @@ public sealed class ConfigUIPage(IPage page)
     public ILocator DiffPanel => Page.Locator("#view-diff");
     public ILocator DiffSourceSelect => Page.Locator("#diff-source");
     public ILocator DiffTargetSelect => Page.Locator("#diff-target");
-    public ILocator DiffCompareButton => Page.GetByText("Compare ⊞");
+    public ILocator DiffCompareButton => DiffPanel.GetByRole(AriaRole.Button, new() { Name = "Compare", Exact = true });
     public ILocator DiffResult => Page.Locator("#diff-result");
 
-    // ── Right sidebar (backups + audit) ───────────────────────────────────
+    // ── Backups and audit ───────────────────────────────────
 
-    public ILocator RightSidebar => Page.Locator("#right-sidebar");
+    public ILocator BackupsView => Page.Locator("#view-backups");
     public ILocator BackupList => Page.Locator("#backup-list");
     public ILocator AuditList => Page.Locator("#audit-list");
-    public ILocator AuditOperationBadges => Page.Locator("#audit-list .audit-op");
-    public ILocator NewBackupButton => Page.GetByText("+ New Backup");
-    public ILocator BackupsTab => Page.Locator("#rs-tab-backups");
-    public ILocator AuditTab => Page.Locator("#rs-tab-audit");
+    public ILocator NewBackupButton => Page.Locator("#new-backup");
+    public ILocator AuditToggle => Page.Locator("#audit-toggle");
 
     // ── Guide panel ───────────────────────────────────────────────────────
 

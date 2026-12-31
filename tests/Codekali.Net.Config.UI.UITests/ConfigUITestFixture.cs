@@ -109,6 +109,10 @@ public sealed class ConfigUITestFixture : IAsyncLifetime
     /// </summary>
     public async Task<IPage> NewPageAsync()
     {
+        // Stop the previous test's polling and release its browser resources before reset.
+        foreach (var previous in _browser.Contexts.ToArray())
+            await previous.CloseAsync();
+
         // Reset files BEFORE opening the page so the sidebar loads the clean state.
         ResetConfigFiles();
 
@@ -149,6 +153,19 @@ public sealed class ConfigUITestFixture : IAsyncLifetime
     /// Called before every test via NewPageAsync().
     /// </summary>
     public void ResetConfigFiles()
+    {
+        // A final file or audit refresh from the previous page can hold a Windows read lock.
+        for (var attempt = 0; ; attempt++)
+        {
+            try { ResetConfigFilesOnce(); return; }
+            catch (IOException ex) when (attempt < 10 && (ex.HResult & 0xffff) is 32 or 33)
+            {
+                Thread.Sleep(25);
+            }
+        }
+    }
+
+    private void ResetConfigFilesOnce()
     {
         // Delete all .bak files so the backup count tests start clean.
         foreach (string bak in Directory.GetFiles(ConfigDirectory, "*.bak"))

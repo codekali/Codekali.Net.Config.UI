@@ -14,7 +14,7 @@ Browser-based configuration management UI for ASP.NET Core. Edit `appsettings.js
 ## Quick Start
 
 ```bash
-dotnet add package Codekali.Net.Config.UI --version 2.0.0
+dotnet add package Codekali.Net.Config.UI --version 2.1.0
 ```
 
 ```csharp
@@ -33,14 +33,14 @@ Open `https://localhost:{PORT}/config-ui`.
 |---|---|
 | **Tree view editor** | Expand, edit, add, delete keys and nested objects inline |
 | **Array support** | Append items, remove by index, expand in tree |
-| **Monaco editor** | VS Code engine — syntax highlighting, `Ctrl+S`, bracket matching |
+| **Monaco editor** | VS Code engine — syntax highlighting, `Ctrl+Shift+S`, bracket matching |
 | **Comment preservation** | `//` and `/* */` comments survive every save |
 | **Schema validation** | Validate against JSON Schema (draft-07) before save; live Monaco autocomplete |
 | **Assertion runner** | Define `IConfigurationTest` checks; run on demand from the Tests panel |
 | **Copy/Move keys** | Migrate keys between environment files with collision detection |
-| **Side-by-side diff** | Compare any two environment files |
-| **Versioned backups** | Sequential `.bak` files with history panel, diff preview, and one-click restore |
-| **Audit log** | Per-file change log with old/new values and daily JSON Lines archives |
+| **Compare & transfer** | Compare files and copy or move keys in either direction |
+| **Versioned backups** | Dedicated Backups tab with a file selector, diff preview and restore |
+| **Audit log** | Filter changes by key, restore previous values and retain daily JSON Lines archives |
 | **Hot reload detection** | Banner notification when a file changes externally |
 | **Sensitive value masking** | Passwords, secrets, tokens masked by default |
 | **Dark/Light mode** | Toggle in the UI |
@@ -212,7 +212,7 @@ Before enabling the Config UI outside development, work through this list:
 | 4 | **Secrets stay masked** | Keep `MaskSensitiveValues = true` (the default). Values whose key name contains `password`, `secret`, `token`, `apikey` or `connectionstring` are masked until explicitly revealed. |
 | 5 | **Read-only where possible** | `ReadOnly = true` rejects every write endpoint with HTTP 403. Use this if developers only need to *inspect* configuration. |
 | 6 | **Watch the startup log** | Enabling the UI for `Production` logs a prominent `SECURITY WARNING` at startup. If you also see a second warning about no token and no policy, the UI is unauthenticated. |
-| 7 | **Masking is tree-view-only** | Sensitive values are masked in the tree view (`GET /api/files/{file}/entries`). However, the raw JSON editor always displays the complete file including secrets (`GET /api/files/{file}/raw` and Monaco editor). Masking does not prevent secret exposure through the raw editor. |
+| 7 | **Sensitive values** | With masking enabled, Tree and Compare & transfer hide sensitive values until revealed. Audit responses mask sensitive values. Raw JSON and the audit files on disk can contain secrets. Restrict access to the dashboard and configuration directory. |
 | 8 | **Keep the audit trail** | Set `EnableAuditLogging = true` so every change is recorded in the per-file `.audit.json` log. |
 
 > ⚠️ Enabling the Config UI in `Production` exposes your application's configuration over HTTP. Treat it as a privileged endpoint.
@@ -375,6 +375,14 @@ Because the writer never re-emits the document, the result is that a file contai
 **Note:** Dropping `netstandard2.1` support is a breaking change for consumers using that target. The library now ships as a single-target `net8.0` package; applications on older frameworks must upgrade before installing this version.
 
 ---
+
+## Changes in 2.1.0
+
+- Use the arrows in **Compare & transfer** to copy a key. Choose Move in the confirmation dialog to remove it from the source. The server compares sensitive values before masking them. Use **Show identical** to include matching keys.
+- In Tree view, expand **Audit log** for the selected key or section. **File activity** includes deleted keys and Raw JSON saves. Choose a key from the alphabetical list to filter the history.
+- **Restore** writes the previous value after confirmation and records a new audit entry. It requires a recorded previous value and write access. Array changes are recorded as whole arrays.
+- The browser remembers the theme, editor mode, Save on blur setting and audit panel size and visibility in local storage. Use `Ctrl+Shift+S` to save Raw JSON.
+- **Backups** has its own file selector. **Guide** includes keyboard shortcuts.
 
 ## Changes in 2.0.0
 

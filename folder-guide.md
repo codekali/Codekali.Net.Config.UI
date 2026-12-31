@@ -1,4 +1,4 @@
-# Repository guide for 2.0.0
+# Repository guide for 2.1.0
 
 Use `Codekali.Net.Config.UI.sln` for builds and the project under `src` for packaging. The empty project at the repository root is outside the solution.
 
@@ -14,6 +14,6 @@ Use `Codekali.Net.Config.UI.sln` for builds and the project under `src` for pack
 | `tests/Codekali.Net.Config.UI.Tests` | Service and HTTP handler tests |
 | `tests/Codekali.Net.Config.UI.UITests` | Playwright tests and disposable file fixtures |
 | `.github/workflows` | Build matrix, comment tests and NuGet release workflow |
-| `nupkg` | Local packages and symbols, excluded from Git. Select the 2.0.0 pair explicitly |
+| `nupkg` | Local packages and symbols, excluded from Git. Select the 2.1.0 pair explicitly |
 
 See [Contributing](CONTRIBUTING.md) for commands and [the project overview](README.md) for setup.

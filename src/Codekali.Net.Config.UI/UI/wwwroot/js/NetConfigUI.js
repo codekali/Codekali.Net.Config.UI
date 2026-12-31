@@ -19,9 +19,7 @@ let _monacoModels = {};
 let _monacoFallback = false;
 let _monacoInitPromise = null;
 
-// ── Right Sidebar ─────────────────────────────────────────────────────────
-let _rsTab = 'backups';
-let _rsResizing = false;
+
 
 // ── Boot ──────────────────────────────────────────────────────────────────
 const preferenceKey = key => 'config-ui:' + window.CONFIG_UI_API_BASE + ':' + key;
@@ -49,7 +47,7 @@ function selectTreeRow(row, focus = false) {
    const nav = document.getElementById('key-path');
    nav.replaceChildren();
    nav.hidden = !row || editorMode !== 'tree';
-   if (!row) return;
+   if (!row) { selectedPath = ''; renderAudit(); return; }
    const previous = document.querySelector('#tree-view [tabindex="0"]');
    if (previous) previous.tabIndex = -1;
    row.tabIndex = 0;
@@ -64,6 +62,8 @@ function selectTreeRow(row, focus = false) {
       if (i) nav.append(' / ');
       nav.append(button);
    });
+   renderAudit();
+   nav.scrollLeft = nav.scrollWidth;
    if (focus) row.focus();
 }
 
@@ -106,8 +106,16 @@ function navigateTree(event) {
 document.addEventListener('DOMContentLoaded', async () => {
    if (preference('theme') === 'light') toggleTheme();
    if (preference('mode') === 'raw') setEditorMode('raw');
+   autoSaveOnBlur = preference('save-on-blur') !== 'false';
+   document.getElementById('blur-save-toggle').setAttribute('aria-checked', autoSaveOnBlur);
    const tree = document.getElementById('tree-view');
    tree.addEventListener('keydown', navigateTree);
+   document.getElementById('raw-editor-ta').addEventListener('keydown', event => {
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === 's') {
+         event.preventDefault();
+         if (!event.repeat && !window.READONLY) saveRaw();
+      }
+   });
    tree.addEventListener('focusin', e => {
       if (e.target.matches('.tree-row') && e.target.dataset.path !== selectedPath) selectTreeRow(e.target);
    });
@@ -118,12 +126,11 @@ document.addEventListener('DOMContentLoaded', async () => {
    if (window.READONLY) {
       document.getElementById('readonly-badge').classList.remove('hidden');
       document.getElementById('add-btn').disabled = true;
-      document.getElementById('backup-btn').disabled = true;
+      document.getElementById('blur-save-toggle').disabled = true;
+      document.getElementById('new-backup').disabled = true;
+      document.querySelector('#view-swap .btn-primary').disabled = true;
    }
-   if (!window.AUDIT_ENABLED) {
-      document.getElementById('rs-tab-audit').style.display = 'none';
-      document.getElementById('rs-panel-audit').classList.add('hidden');
-   }
+   initAudit();
    if (window.SHOW_RELOAD_WARNING) showReloadWarning();
    await loadFileList();
 });
@@ -170,9 +177,11 @@ async function loadFileList() {
 
    renderFileList();
    populateDiffSelects();
-   if (!_swapSelectsPopulated) {
-      populateSwapSelects();
-      _swapSelectsPopulated = true;
+   populateSwapSelects();
+   if (currentView === 'backups') prepareBackups(byId('backup-file').value);
+   if (currentView === 'swap') {
+      if (document.getElementById('swap-source').value) await loadSwapKeys();
+      else document.getElementById('swap-keys').replaceChildren();
    }
    updateWelcomeStats();
 }
@@ -240,7 +249,7 @@ function dismissHotReloadBanner() {
    setTimeout(() => { _hotReloadDismissed = false; }, 30000);
 }
 
-let _swapSelectsPopulated = false;
+
 
 function updateWelcomeStats() {
    const count = files.length;
@@ -274,8 +283,7 @@ function timeAgo(isoString) {
 function toggleAutoSave(btn) {
    autoSaveOnBlur = !autoSaveOnBlur;
    btn.setAttribute('aria-checked', autoSaveOnBlur);
-   btn.style.background = autoSaveOnBlur ? 'var(--accent)' : 'var(--border)';
-   btn.querySelector('span').style.left = autoSaveOnBlur ? '16px' : '2px';
+   preference('save-on-blur', autoSaveOnBlur);
 }
 
 function showSaveStatus() {
@@ -300,14 +308,19 @@ function renderFileList() {
       const env = f.environment;
       const cls = environmentClasses.get(env.toLowerCase()) || '';
       const active = currentFile && currentFile.fileName === f.fileName;
-      return `<div class="file-item ${active ? 'active' : ''}" onclick="selectFile('${escHandlerArg(f.fileName)}')">
-              <span class="file-env-pill ${cls}">${env.slice(0, 4)}</span>
+      return `<button type="button" class="file-item ${active ? 'active' : ''}" onclick="selectFile('${escHandlerArg(f.fileName)}')">
+              <span class="file-env-pill ${cls}">${escHtml(env.slice(0, 4))}</span>
               <span class="file-name" title="${escAttr(f.fileName)}">${escHtml(f.fileName)}</span>
-            </div>`;
+            </button>`;
    }).join('');
 }
 
 async function selectFile(fileName) {
+   // Returning from a tool must preserve the current draft, filter and expanded keys.
+   if (currentView !== 'editor' && currentFile?.fileName === fileName) {
+      setView('editor');
+      return;
+   }
    selectedPath = '';
    schemaMessages.clear();
    currentFile = files.find(f => f.fileName === fileName);
@@ -330,10 +343,6 @@ async function selectFile(fileName) {
    setView('editor');
    await loadEntries();
 
-   if (document.getElementById('right-sidebar').style.display !== 'none') {
-      document.getElementById('rs-file-label').textContent = fileName;
-      loadRightSidebar();
-   }
 }
 
 function _showNoFileState() {
@@ -346,15 +355,20 @@ function _showNoFileState() {
 }
 
 // ── Load entries ──────────────────────────────────────────────────────────
+let editorRequest = 0;
 async function loadEntries() {
+   const request = ++editorRequest;
    showEditorLoading(true);
+   loadAuditLog();
    if (editorMode === 'tree') {
       const r = await api('GET', `/files/${enc(currentFile.fileName)}/entries`);
+      if (request !== editorRequest) return;
       if (!r.success) { toast(r.error, 'error'); showEditorLoading(false); return; }
       currentEntries = r.data;
       renderTree();
    } else {
       const r = await api('GET', `/files/${enc(currentFile.fileName)}/raw`);
+      if (request !== editorRequest) return;
       if (!r.success) { toast(r.error, 'error'); showEditorLoading(false); return; }
       await setRawEditorContent(r.data);
       lastSavedContent = getRawEditorContent();
@@ -734,7 +748,7 @@ async function initMonaco() {
             'editorLineNumber.foreground': '#2a3347',
             'editorLineNumber.activeForeground': '#8899aa',
             'editor.lineHighlightBackground': '#1e2535',
-            'editorCursor.foreground': '#38bdf8',
+            'editorCursor.foreground': '#83d2d2',
             'editor.selectionBackground': '#38bdf833',
             'editorIndentGuide.background1': '#2a3347',
             'editorWidget.background': '#1e2535',
@@ -754,7 +768,7 @@ async function initMonaco() {
             'editor.foreground': '#1e293b',
             'editorLineNumber.foreground': '#cbd5e1',
             'editor.lineHighlightBackground': '#e8edf4',
-            'editorCursor.foreground': '#0284c7',
+            'editorCursor.foreground': '#174b58',
             'editor.selectionBackground': '#0284c722',
          }
       });
@@ -775,7 +789,8 @@ async function initMonaco() {
             readOnly: window.READONLY,
          }
       );
-      _monacoInstance.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => saveRaw());
+      if (!window.READONLY)
+         _monacoInstance.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyS, () => saveRaw());
       window.__monacoNs = monaco;
 
       monaco.languages.json.jsonDefaults.setDiagnosticsOptions({
@@ -874,11 +889,12 @@ function setEditorMode(mode) {
 
 // ── View switching ────────────────────────────────────────────────────────
 function setView(v) {
+   const previous = currentView;
    currentView = v;
-   ['editor', 'swap', 'diff', 'guide', 'tests'].forEach(id => {
+   ['editor', 'swap', 'diff', 'guide', 'tests', 'backups'].forEach(id => {
       document.getElementById('view-' + id).classList.toggle('hidden', id !== v);
       const navEl = document.getElementById('nav-' + id);
-      if (navEl) navEl.classList.toggle('active', id === v);
+      if (navEl) navEl.classList.toggle('active', id === v || (id === 'diff' && v === 'swap'));
    });
 
    if (v === 'editor' && !currentFile) {
@@ -893,40 +909,52 @@ function setView(v) {
       document.getElementById('editor-toolbar-row2').classList.remove('hidden');
    }
 
-   if (v == 'swap') {
-      document.getElementById('swap-keys').innerHTML = '';
-      document.getElementById('swap-source').selectedIndex = 0;
-      document.getElementById('swap-target').selectedIndex = 0;
+   if (v === 'backups') prepareBackups(currentFile?.fileName);
+   if (v === 'editor' && currentFile && previous !== 'editor') loadAuditLog();
+   clearComparison();
+   if (v === 'swap') {
+      document.getElementById('swap-keys').replaceChildren();
       document.getElementById('swap-overwrite').checked = false;
-   }
-   else if (v == 'diff') {
-      document.getElementById('diff-result').innerHTML = '';
-      document.getElementById('diff-source').selectedIndex = 0;
-      document.getElementById('diff-target').selectedIndex = 0;
+      document.getElementById('swap-op').value = 'Copy';
+      const source = document.getElementById('swap-source');
+      source.value = previous === 'diff' ? document.getElementById('diff-source').value : '';
+      document.getElementById('swap-target').value = previous === 'diff' ? document.getElementById('diff-target').value : '';
+      if (source.value) loadSwapKeys();
+   } else if (v === 'diff') {
+      document.getElementById('diff-source').value = previous === 'swap'
+         ? document.getElementById('swap-source').value : currentFile?.fileName || '';
+      document.getElementById('diff-target').value = previous === 'swap'
+         ? document.getElementById('swap-target').value : '';
    }
 }
 
 // ── Swap ──────────────────────────────────────────────────────────────────
 function populateSwapSelects() {
-   ['swap-source', 'swap-target'].forEach(id => {
-      document.getElementById(id).innerHTML =
-         `<option disabled selected> - SELECT FILE - </option>` +
-         files.map(f => `<option value="${escAttr(f.fileName)}">${escHtml(f.fileName)}</option>`).join('');
-   });
+   populateFileOptions(['swap-source', 'swap-target']);
 }
 
 function populateDiffSelects() {
-   ['diff-source', 'diff-target'].forEach(id => {
-      document.getElementById(id).innerHTML =
-         `<option disabled selected> - SELECT FILE - </option>` +
-         files.map(f => `<option value="${escAttr(f.fileName)}">${escHtml(f.fileName)}</option>`).join('');
-   });
+   clearComparison();
+   populateFileOptions(['diff-source', 'diff-target']);
+}
+
+function populateFileOptions(ids) {
+   for (const id of ids) {
+      const select = document.getElementById(id);
+      const previous = select.value;
+      select.replaceChildren(new Option('Choose a file', '', true, true));
+      select.options[0].disabled = true;
+      for (const file of files) select.add(new Option(file.fileName, file.fileName));
+      if (files.some(file => file.fileName === previous)) select.value = previous;
+   }
 }
 
 async function loadSwapKeys() {
    const source = document.getElementById('swap-source').value;
-   const r = await api('GET', `/files/${enc(source)}/entries`);
    const container = document.getElementById('swap-keys');
+   container.replaceChildren();
+   const r = await api('GET', `/files/${enc(source)}/entries`);
+   if (source !== document.getElementById('swap-source').value) return;
    if (!r.success) { container.innerHTML = `<span class="text-red">${escHtml(r.error)}</span>`; return; }
    const flat = flattenEntries(r.data, '');
    if (!flat.length) { container.innerHTML = '<span class="text-muted">No keys found.</span>'; return; }
@@ -948,6 +976,7 @@ function flattenEntries(entries, prefix) {
 }
 
 async function executeSwap() {
+   if (window.READONLY || transferring) return;
    const sourceEl = document.getElementById('swap-source');
    const targetEl = document.getElementById('swap-target');
    const opEl = document.getElementById('swap-op');
@@ -957,6 +986,7 @@ async function executeSwap() {
    const overwrite = document.getElementById('swap-overwrite').checked;
    const keys = [...document.querySelectorAll('#swap-keys input:checked')].map(i => i.value);
 
+   if (!source || !target) return toast('Choose both files', 'warn');
    if (!keys.length) { toast('Select at least one key', 'warn'); return; }
    if (source === target) { toast('Source and target must be different', 'warn'); return; }
 
@@ -993,22 +1023,218 @@ async function executeSwap() {
 }
 
 // ── Diff ──────────────────────────────────────────────────────────────────
+let comparisonVersion = 0;
+let transferring = false;
+
+function clearComparison() {
+   comparisonVersion++;
+   document.getElementById('diff-result').replaceChildren();
+}
+
+function reverseComparison() {
+   const left = document.getElementById('diff-source');
+   const right = document.getElementById('diff-target');
+   [left.value, right.value] = [right.value, left.value];
+   clearComparison();
+   if (left.value && right.value) runDiff();
+}
+
+// /diff returns flattened paths, including numeric array indexes. /swap writes
+// complete keys. Keep the array together and never render its unmasked raw JSON.
+function comparisonEntries(entries, prefix = '', index = new Map()) {
+   for (const entry of entries) {
+      const path = prefix ? prefix + ':' + entry.key : entry.key;
+      index.set(path.toLowerCase(), { path, entry });
+      if (entry.valueType === 'object') comparisonEntries(entry.children || [], path, index);
+   }
+   return index;
+}
+
+function containsMaskedValue(entry) {
+   return entry?.isMasked || entry?.children?.some(containsMaskedValue);
+}
+
+function comparisonValue(item) {
+   if (!item) return 'Missing';
+   const e = item.entry;
+   if (e.isMasked) return '••••••••';
+   if (e.valueType === 'array') return (e.children || []).map(child =>
+      child.isMasked ? '••••••••' : child.valueType === 'object' || child.valueType === 'array'
+         ? '[' + child.valueType + ']' : child.rawValue ?? 'null').join(', ') || '[]';
+   if (e.valueType === 'object') return '{…}';
+   return e.rawValue ?? 'null';
+}
+
+function revealIcon(visible) {
+   const paths = visible
+      ? '<path d="M2 2l20 20M6.7 6.7A16 16 0 0 0 2 12s3 7 10 7a10 10 0 0 0 5.3-1.7M10 5.2a10 10 0 0 1 2-.2c7 0 10 7 10 7a16 16 0 0 1-2.3 3.3M10 10a3 3 0 0 0 4 4"/>'
+      : '<path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>';
+   return `<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
+}
+
+async function toggleComparisonValues(button, source, target, left, right, version) {
+   const cells = button.closest('tr').querySelectorAll('.comparison-value > span');
+   const items = [left, right];
+   const visible = button.getAttribute('aria-pressed') === 'true';
+   button.disabled = true;
+   try {
+      if (visible) {
+         cells.forEach((cell, index) => { cell.textContent = comparisonValue(items[index]); });
+      } else {
+         const values = await Promise.all([source, target].map(async (file, index) => {
+            const item = items[index];
+            if (!containsMaskedValue(item?.entry)) return null;
+            const result = await api('GET', `/files/${enc(file)}/value?key=${enc(item.path)}`);
+            if (!result.success) throw new Error(result.error);
+            return result.data;
+         }));
+         if (version !== comparisonVersion) return;
+         values.forEach((value, index) => {
+            if (value !== null) cells[index].textContent = value;
+         });
+      }
+      button.setAttribute('aria-pressed', String(!visible));
+      button.title = `${visible ? 'Reveal' : 'Hide'} values for ${button.closest('tr').dataset.key}`;
+      button.setAttribute('aria-label', button.title);
+      button.innerHTML = revealIcon(!visible);
+   } catch (error) {
+      if (version === comparisonVersion) toast('Could not reveal values: ' + error.message, 'error');
+   } finally {
+      button.disabled = false;
+   }
+}
+
 async function runDiff() {
    const source = document.getElementById('diff-source').value;
    const target = document.getElementById('diff-target').value;
-   const r = await api('GET', `/diff?source=${enc(source)}&target=${enc(target)}`);
+   clearComparison();
+   if (!source || !target) return toast('Choose both files', 'warn');
+   const version = comparisonVersion;
    const container = document.getElementById('diff-result');
-   if (!r.success) { container.innerHTML = `<div class="text-red">${escHtml(r.error)}</div>`; return; }
-   const d = r.data;
-   const rows = [
-      ...d.onlyInSource.map(k => `<tr><td class="diff-only-src monospace">${escHtml(k)}</td><td class="diff-only-src">Only in source</td><td>—</td></tr>`),
-      ...d.onlyInTarget.map(k => `<tr><td class="diff-only-tgt monospace">${escHtml(k)}</td><td>—</td><td class="diff-only-tgt">Only in target</td></tr>`),
-      ...d.valueDifferences.map(e => `<tr><td class="diff-changed monospace">${escHtml(e.key)}</td><td class="diff-changed">${escHtml(e.sourceValue ?? 'null')}</td><td class="diff-changed">${escHtml(e.targetValue ?? 'null')}</td></tr>`),
-      ...d.identical.map(k => `<tr><td class="diff-same monospace">${escHtml(k)}</td><td colspan="2" class="diff-same">identical</td></tr>`)
-   ];
-   container.innerHTML = rows.length
-      ? `<table class="diff-table"><thead><tr><th>Key</th><th>${escHtml(source)}</th><th>${escHtml(target)}</th></tr></thead><tbody>${rows.join('')}</tbody></table>`
-      : '<div class="text-muted" style="padding:16px">Files are identical.</div>';
+   container.textContent = 'Comparing files…';
+   try {
+      const results = await Promise.all([
+         api('GET', `/diff?source=${enc(source)}&target=${enc(target)}`),
+         api('GET', `/files/${enc(source)}/entries`),
+         api('GET', `/files/${enc(target)}/entries`)
+      ]);
+      if (version !== comparisonVersion) return;
+      for (const r of results) if (!r.success) throw new Error(r.error);
+      const d = results[0].data;
+      const left = comparisonEntries(results[1].data);
+      const right = comparisonEntries(results[2].data);
+      const changed = new Set();
+      const same = new Set();
+      function collect(path, group) {
+         let key = path.toLowerCase();
+         const parent = key.slice(0, key.lastIndexOf(':'));
+         if (key.includes(':') && [left, right].some(side => side.get(parent)?.entry.valueType === 'array'))
+            key = parent;
+         if (!changed.has(key)) group.add(key);
+      }
+      d.onlyInSource.forEach(k => collect(k, changed));
+      d.onlyInTarget.forEach(k => collect(k, changed));
+      d.valueDifferences.forEach(e => collect(e.key, changed));
+      d.identical.forEach(k => collect(k, same));
+      // Empty arrays have no indexed paths in the diff.
+      for (const [key, item] of [...left, ...right]) {
+         if (item.entry.valueType !== 'array' || changed.has(key) || same.has(key)) continue;
+         (left.has(key) && right.has(key) ? same : changed).add(key);
+      }
+      const rows = [...changed, ...same].map(key => {
+         const a = left.get(key), b = right.get(key);
+         const path = (a || b)?.path || key;
+         const equal = same.has(key);
+         const canWrite = !window.READONLY && source !== target && !equal;
+         function arrow(reverse) {
+            const from = reverse ? b : a;
+            const to = reverse ? a : b;
+            if (!canWrite || !from || from.entry.valueType === 'null') return '';
+            // A differently cased path or a conflicting parent could create a
+            // duplicate key or replace an entire section instead of a leaf.
+            if ((to && from.path !== to.path) || from.entry.valueType === 'object' || to?.entry.valueType === 'object') return '';
+            const destination = reverse ? left : right;
+            const parts = from.path.split(':');
+            for (let i = 1; i < parts.length; i++) {
+               const prefix = parts.slice(0, i).join(':');
+               const existing = destination.get(prefix.toLowerCase());
+               if (existing && (existing.entry.valueType !== 'object' || existing.path !== prefix)) return '';
+            }
+            const title = escAttr(`Transfer ${path} to ${reverse ? source : target}`);
+            return `<button class="transfer-arrow" data-reverse="${reverse}" title="${title}" aria-label="${title}">
+               <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-6-6 6 6-6 6"/></svg>
+            </button>`;
+         }
+         function cell(item, reverse) {
+            return `<td><div class="comparison-value">
+               <span class="${item ? '' : 'text-muted'}">${escHtml(comparisonValue(item))}</span>
+               ${arrow(reverse)}
+            </div></td>`;
+         }
+         const title = escAttr(`Reveal values for ${path}`);
+         const reveal = containsMaskedValue(a?.entry) || containsMaskedValue(b?.entry)
+            ? `<button class="reveal-value" aria-pressed="false" title="${title}" aria-label="${title}">${revealIcon(false)}</button>` : '';
+         return `<tr class="${equal ? 'diff-same' : 'diff-change'}" data-key="${escAttr(path)}">
+            <th scope="row"><div class="comparison-key"><span>${escHtml(path)}</span>${reveal}</div></th>
+            ${cell(a, false)}${cell(b, true)}
+         </tr>`;
+      });
+      const summary = `${changed.size} ${changed.size === 1 ? 'difference' : 'differences'} · ${same.size} identical`;
+      container.innerHTML = `<div class="line comparison-summary"><span role="status">${summary}</span>
+         ${same.size ? '<label><input type="checkbox" id="include-same"> Show identical</label>' : ''}</div>
+         <table class="diff-table comparison"><thead><tr><th>Key</th><th>${escHtml(source)}</th><th>${escHtml(target)}</th></tr></thead>
+         <tbody>${rows.join('')}</tbody></table>`;
+      const checkbox = container.querySelector('#include-same');
+      if (checkbox) checkbox.checked = !changed.size;
+      container.querySelector('tbody').onclick = event => {
+         const reveal = event.target.closest('.reveal-value');
+         if (reveal && version === comparisonVersion) {
+            const key = reveal.closest('tr').dataset.key.toLowerCase();
+            return toggleComparisonValues(reveal, source, target, left.get(key), right.get(key), version);
+         }
+         const button = event.target.closest('.transfer-arrow');
+         if (!button || transferring || version !== comparisonVersion) return;
+         const reverse = button.dataset.reverse === 'true';
+         const key = button.closest('tr').dataset.key;
+         const overwrite = (reverse ? left : right).has(key.toLowerCase());
+         confirmTransfer(reverse ? target : source, reverse ? source : target, key, overwrite, version);
+      };
+   } catch (error) {
+      if (version === comparisonVersion) container.textContent = 'Comparison failed. ' + error.message;
+   }
+}
+
+function confirmTransfer(source, target, key, overwrite, version) {
+   showModal('Transfer key', `<code>${escHtml(key)}</code>
+      <dl class="transfer-files"><dt>From</dt><dd>${escHtml(source)}</dd><dt>To</dt><dd>${escHtml(target)}</dd></dl>
+      <p>${overwrite ? 'This replaces the existing value in the destination.' : 'This adds the key to the destination.'}</p>
+      <label class="line"><input type="checkbox" id="move-key">Move and remove the key from the source</label>`,
+      async () => {
+         if (transferring || window.READONLY || version !== comparisonVersion) return;
+         const operation = document.getElementById('move-key').checked ? 'Move' : 'Copy';
+         transferring = true;
+         try {
+            const r = await api('POST', '/swap', {
+               sourceFile: source, targetFile: target, keys: [key], operation, overwriteExisting: overwrite
+            });
+            if (!r.success) throw new Error(r.error);
+            toast(operation + ' complete', 'success');
+            const affected = currentFile?.fileName === target ||
+               (operation === 'Move' && currentFile?.fileName === source);
+            if (affected && !activeEditorPath && (editorMode === 'tree' || getRawEditorContent() === lastSavedContent))
+               await loadEntries();
+         } catch (error) {
+            toast(error.message, 'error');
+         } finally {
+            transferring = false;
+            if (version === comparisonVersion) await runDiff();
+         }
+      });
+   const move = document.getElementById('move-key');
+   const confirm = document.getElementById('modal-confirm');
+   confirm.textContent = 'Copy';
+   move.onchange = () => { confirm.textContent = move.checked ? 'Move' : 'Copy'; };
 }
 
 // ── Array operations ──────────────────────────────────────────────────────
@@ -1050,57 +1276,49 @@ function confirmDeleteArrayItem(arrayPath, index, e) {
    );
 }
 
-function openRightSidebar() {
-   if (!currentFile) { toast('Select a file first', 'warn'); return; }
-   const rs = document.getElementById('right-sidebar');
-   rs.style.display = 'flex';
-   document.getElementById('rs-file-label').textContent = currentFile.fileName;
-   loadRightSidebar();
+let backupRequest = 0;
+function prepareBackups(preferred) {
+   populateFileOptions(['backup-file']);
+   const picker = byId('backup-file');
+   if (files.some(f => f.fileName === preferred)) picker.value = preferred;
+   if (!picker.value && files.length) picker.selectedIndex = 1;
+   loadBackupList();
 }
 
-function closeRightSidebar() {
-   document.getElementById('right-sidebar').style.display = 'none';
-}
-
-function setRsTab(tab) {
-   _rsTab = tab;
-   ['backups', 'audit'].forEach(t => {
-      document.getElementById('rs-tab-' + t).classList.toggle('active', t === tab);
-      document.getElementById('rs-panel-' + t).classList.toggle('hidden', t !== tab);
-   });
-   if (tab === 'audit') loadAuditLog();
-   else loadBackupList();
-}
-
-async function loadRightSidebar() {
-   if (_rsTab === 'backups') await loadBackupList();
-   else await loadAuditLog();
-}
-
-// ── Backup list ───────────────────────────────────────────────────────────
 async function loadBackupList() {
-   if (!currentFile) return;
-   const container = document.getElementById('backup-list');
-   container.innerHTML = '<div class="rs-loading"><div class="spinner" style="width:18px;height:18px;border-width:2px"></div></div>';
-   const r = await api('GET', `/files/${enc(currentFile.fileName)}/backups`);
-   if (!r.success) { container.innerHTML = `<div class="rs-empty text-red">${escHtml(r.error)}</div>`; return; }
-   if (!r.data.length) { container.innerHTML = '<div class="rs-empty">No backups yet.</div>'; return; }
-   // r.data is now just file names (not full paths) — FIX #3
-   container.innerHTML = r.data.map(name => {
-      const label = parseBackupLabel(name);
-      const date = parseBackupDate(name);
-      return `<div class="backup-item">
+   const file = byId('backup-file').value;
+   const request = ++backupRequest;
+   const container = byId('backup-list');
+   byId('new-backup').disabled = !file || window.READONLY;
+   if (!file) { container.textContent = 'Choose a configuration file.'; return; }
+   container.textContent = 'Loading backups…';
+   try {
+      const result = await api('GET', `/files/${enc(file)}/backups`);
+      if (request !== backupRequest) return;
+      if (!result.success) throw new Error(result.error);
+      if (!result.data.length) { container.textContent = 'No backups for this file yet.'; return; }
+      container.innerHTML = result.data.map((name, index) => `
+         <div class="backup-item" data-index="${index}">
             <div class="backup-item-info">
-                <span class="backup-name">${escHtml(label)}</span>
-                <span class="backup-date">${escHtml(date)}</span>
+               <strong class="backup-name">${escHtml(parseBackupLabel(name))}</strong>
+               <span class="backup-date">${escHtml(parseBackupDate(name) || name)}</span>
             </div>
             <div class="backup-item-actions">
-                <button class="btn btn-ghost btn-sm" title="Diff" aria-label="Diff backup" onclick='showDiffModal("${name}")'>⊞</button>
-                <button class="btn btn-secondary btn-sm" title="Restore" aria-label="Restore backup" onclick='confirmRestore("${name}")'>↩</button>
-                <button class="btn btn-danger btn-sm" title="Delete" aria-label="Delete backup" onclick='confirmDeleteBackup("${name}")'>✕</button>
+               <button class="btn-secondary" title="Diff">Compare with current</button>
+               ${window.READONLY ? '' : '<button title="Restore">Restore</button><button class="btn-danger" title="Delete">Delete</button>'}
             </div>
-        </div>`;
-   }).join('');
+         </div>`).join('');
+      container.onclick = event => {
+         const button = event.target.closest('button');
+         if (!button || request !== backupRequest) return;
+         const name = result.data[button.closest('.backup-item').dataset.index];
+         if (button.title === 'Diff') showDiffModal(name);
+         if (button.title === 'Restore') confirmRestore(name);
+         if (button.title === 'Delete') confirmDeleteBackup(name);
+      };
+   } catch (error) {
+      if (request === backupRequest) container.textContent = error.message;
+   }
 }
 
 // FIX #3: work with file names only — no full paths needed on the frontend.
@@ -1128,23 +1346,25 @@ function parseBackupName(p) { return parseBackupLabel(p); }
 
 // ── Named backup dialog ───────────────────────────────────────────────────
 async function promptNamedBackup() {
-   if (!currentFile) return;
-   const sr = await api('POST', `/files/${enc(currentFile.fileName)}/backup/suggest`);
+   const file = byId('backup-file').value;
+   if (!file || window.READONLY) return;
+   const sr = await api('POST', `/files/${enc(file)}/backup/suggest`);
+   if (currentView !== 'backups' || file !== byId('backup-file').value) return;
    const suggested = sr.success ? sr.data : new Date().toISOString().slice(0, 10);
 
    showModal(
-      '💾 Create Backup',
+      'Create backup',
       `<div class="form-field" style="width:100%">
             <span class="field-label">Backup name / label</span>
             <input class="form-input" id="modal-backup-name" value="${escAttr(suggested)}"
                 style="width:100%" placeholder="e.g. v1.2 or before-payment-refactor" />
             <span style="font-size:11px;color:var(--text2);margin-top:4px;display:block">
-                File will be saved as: <code>${escHtml(currentFile.fileName)}.{name}.bak</code>
+                File will be saved as: <code>${escHtml(file)}.{name}.bak</code>
             </span>
         </div>`,
       async () => {
          const name = document.getElementById('modal-backup-name')?.value?.trim() ?? suggested;
-         const r = await api('POST', `/files/${enc(currentFile.fileName)}/backup`, { name });
+         const r = await api('POST', `/files/${enc(file)}/backup`, { name });
          if (r.success) { toast('Backup created ✓', 'success'); await loadBackupList(); }
          else toast(r.error, 'error');
       }
@@ -1157,35 +1377,42 @@ async function promptNamedBackup() {
 
 // ── Restore ───────────────────────────────────────────────────────────────
 function confirmRestore(backupName) {
+   const file = byId('backup-file').value;
+   if (hasDraft(file)) return toast('Save or cancel your edit before restoring a backup.', 'warn');
    const label = parseBackupLabel(backupName);
    showModal(
       'Restore backup?',
-      `Restore <strong>${escHtml(currentFile.fileName)}</strong> from backup <strong class="monospace">${escHtml(label)}</strong>?
+      `Restore <strong>${escHtml(file)}</strong> from backup <strong class="monospace">${escHtml(label)}</strong>?
         <br><br><span style="color:var(--yellow);font-size:12px">⚠ The current file will be backed up automatically before restoring.</span>`,
       async () => {
          const list = document.getElementById('backup-list');
          if (list) list.innerHTML = '<div class="loading-center" style="height:80px" role="status" aria-label="Restoring backup"><div class="spinner"></div></div>';
          toast('Restoring backup…', 'warn', 1500);
-         const r = await api('POST', `/files/${enc(currentFile.fileName)}/backup/restore`,
+         const r = await api('POST', `/files/${enc(file)}/backup/restore`,
             { backupPath: backupName });
          if (r.success) {
             toast('Restored ✓', 'success');
             await loadBackupList();
-            await loadEntries();
-         } else toast(r.error, 'error');
+            if (currentFile?.fileName === file && !hasDraft(file)) {
+               revealedPaths.clear();
+               Object.keys(revealedValues).forEach(key => delete revealedValues[key]);
+               await loadEntries();
+            }
+         } else { toast(r.error, 'error'); await loadBackupList(); }
       }
    );
 }
 
 // ── Delete backup ─────────────────────────────────────────────────────────
 function confirmDeleteBackup(backupName) {
+   const file = byId('backup-file').value;
    const label = parseBackupLabel(backupName);
    showModal(
       'Delete backup?',
       `Permanently delete backup <strong class="monospace">${escHtml(label)}</strong>? This cannot be undone.`,
       async () => {
          const r = await api('DELETE',
-            `/files/${enc(currentFile.fileName)}/backup?path=${enc(backupName)}`);
+            `/files/${enc(file)}/backup?path=${enc(backupName)}`);
          if (r.success) { toast('Backup deleted ✓', 'success'); await loadBackupList(); }
          else toast(r.error, 'error');
       }
@@ -1194,8 +1421,10 @@ function confirmDeleteBackup(backupName) {
 
 // ── FIX #5: Backup diff modal — JSON key-level diff instead of line-by-line ──
 async function showDiffModal(backupName) {
+   const file = byId('backup-file').value;
    const r = await api('GET',
-      `/files/${enc(currentFile.fileName)}/backups/diff?backup=${enc(backupName)}`);
+      `/files/${enc(file)}/backups/diff?backup=${enc(backupName)}`);
+   if (currentView !== 'backups' || byId('backup-file').value !== file) return;
    if (!r.success) { toast(r.error, 'error'); return; }
 
    const { current, backup } = r.data;
@@ -1271,71 +1500,203 @@ const _origCloseModal = function () {
    document.getElementById('modal-confirm').style.display = '';
 }
 
-// ── FIX #2: Audit log — collapsible by key ────────────────────────────────
-async function loadAuditLog() {
-   if (!currentFile) return;
-   const container = document.getElementById('audit-list');
-   container.innerHTML = '<div class="rs-loading"><div class="spinner" style="width:18px;height:18px;border-width:2px"></div></div>';
-   const r = await api('GET', `/files/${enc(currentFile.fileName)}/audit`);
-   if (!r.success) { container.innerHTML = `<div class="rs-empty text-red">${escHtml(r.error)}</div>`; return; }
-   if (!r.data.length) {
-      container.innerHTML = '<div class="rs-empty">No audit entries yet.<br><span style="font-size:11px">Enable via <code>options.EnableAuditLogging = true</code></span></div>';
-      return;
+// Audit history is cached per open file so arrow-key navigation needs no I/O.
+const audit = {
+   entries: [], file: '', request: 0, message: '', scope: 'key',
+   expanded: preference('audit-expanded') === 'true',
+   height: Number(preference('audit-height')) || 218,
+   restoring: false
+};
+const byId = id => document.getElementById(id);
+
+function initAudit() {
+   if (!window.AUDIT_ENABLED) return;
+   byId('audit-toggle').hidden = false;
+   const handle = byId('audit-resizer');
+   function resize(height) {
+      audit.height = Math.max(136, Math.min(Math.round(height), Math.max(136, Math.floor(innerHeight * .55))));
+      byId('audit-panel').style.height = audit.height + 'px';
+      handle.setAttribute('aria-valuenow', audit.height);
+      handle.setAttribute('aria-valuemin', 136);
+      handle.setAttribute('aria-valuemax', Math.max(136, Math.floor(innerHeight * .55)));
    }
-
-   // Keys must match the wire format: the API serialises AuditOperation with
-   // JsonStringEnumConverter(JsonNamingPolicy.CamelCase), so the values arrive
-   // camelCased ("add", "update", ...). PascalCase keys never matched, and
-   // every audit row silently fell back to the default colour.
-   const opColor = {
-      add: 'var(--green)', update: 'var(--accent)', delete: 'var(--red)',
-      restore: 'var(--purple)', saveRaw: 'var(--orange)',
-      appendArrayItem: 'var(--green)', removeArrayItem: 'var(--red)'
+   resize(audit.height);
+   window.addEventListener('resize', () => resize(audit.height));
+   let drag;
+   handle.onpointerdown = e => {
+      handle.setPointerCapture(e.pointerId);
+      drag = { y: e.clientY, height: audit.height };
    };
-
-   // Group entries by keyPath
-   const groups = {};
-   r.data.forEach(e => {
-      if (!groups[e.keyPath]) groups[e.keyPath] = [];
-      groups[e.keyPath].push(e);
-   });
-
-   container.innerHTML = Object.entries(groups).map(([keyPath, entries]) => {
-      const id = 'agroup-' + pathToId(keyPath);
-      const rows = entries.map(e => {
-         const color = opColor[e.operation] ?? 'var(--text2)';
-         const ts = new Date(e.timestamp).toLocaleString();
-         return `<div class="audit-item" style="border:none;background:var(--bg);margin:2px 0;border-radius:4px;padding:6px 8px">
-            <div class="audit-header">
-                <span class="audit-op" style="color:${color}">${escHtml(e.operation)}</span>
-                <span class="audit-ts">${escHtml(ts)}</span>
-            </div>
-            ${e.oldValue || e.newValue ? `
-            <div class="audit-values">
-                ${e.oldValue ? `<div class="audit-val old"><span>before:</span> <code>${escHtml(e.oldValue)}</code></div>` : ''}
-                ${e.newValue ? `<div class="audit-val new"><span>after:</span> <code>${escHtml(e.newValue)}</code></div>` : ''}
-            </div>` : ''}
-         </div>`;
-      }).join('');
-
-      return `<div class="audit-group">
-         <div class="audit-group-header" onclick="toggleAuditGroup('${escHandlerArg(id)}')">
-            <span class="tree-toggle" id="${id}-tog">▸</span>
-            <span class="audit-key monospace" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(keyPath)}</span>
-            <span class="audit-ts" style="flex-shrink:0;margin-left:6px">${entries.length} change${entries.length > 1 ? 's' : ''}</span>
-         </div>
-         <div id="${id}" class="hidden" style="padding:4px 6px">${rows}</div>
-      </div>`;
-   }).join('');
+   handle.onpointermove = e => {
+      if (drag) resize(drag.height + drag.y - e.clientY);
+   };
+   handle.onlostpointercapture = () => {
+      drag = null;
+      preference('audit-height', audit.height);
+   };
+   handle.onkeydown = e => {
+      if (!['ArrowUp', 'ArrowDown'].includes(e.key)) return;
+      e.preventDefault();
+      resize(audit.height + (e.key === 'ArrowUp' ? 24 : -24));
+      preference('audit-height', audit.height);
+   };
+   setInterval(() => {
+      const time = byId('audit-summary').querySelector('time');
+      if (time) time.textContent = timeAgo(time.dateTime);
+   }, 30000);
 }
 
-// FIX #2 helper: toggle a key group open/closed
-function toggleAuditGroup(id) {
-   const el = document.getElementById(id);
-   const tog = document.getElementById(id + '-tog');
-   if (!el) return;
-   el.classList.toggle('hidden');
-   if (tog) tog.textContent = el.classList.contains('hidden') ? '▸' : '▾';
+function toggleAuditPanel() {
+   audit.expanded = !audit.expanded;
+   preference('audit-expanded', audit.expanded);
+   renderAudit();
+   if (audit.expanded) {
+      byId('tree-view').querySelector('[tabindex="0"]')?.scrollIntoView({ block: 'nearest' });
+      loadAuditLog();
+   }
+}
+
+function setAuditScope(scope) {
+   audit.scope = scope;
+   renderAudit();
+}
+
+async function loadAuditLog() {
+   if (!window.AUDIT_ENABLED || !currentFile || editorMode !== 'tree') return;
+   const file = currentFile.fileName;
+   const request = ++audit.request;
+   if (audit.file !== file) {
+      audit.file = file;
+      audit.entries = [];
+      audit.message = 'Loading history…';
+      audit.scope = 'key';
+      byId('audit-key-filter').value = '';
+      renderAudit();
+   }
+   try {
+      const result = await api('GET', `/files/${enc(file)}/audit`);
+      if (request !== audit.request || currentFile?.fileName !== file) return;
+      if (!result.success) throw new Error(result.error);
+      audit.entries = result.data.sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
+      audit.message = '';
+   } catch (error) {
+      if (request !== audit.request) return;
+      audit.entries = [];
+      audit.message = 'History unavailable. Refresh to retry.';
+   }
+   const filter = byId('audit-key-filter');
+   const selected = filter.value;
+   const keys = [...new Set(audit.entries.map(entry => entry.keyPath))].filter(key => key && key !== '*');
+   keys.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+   filter.replaceChildren(new Option('All keys', ''), ...keys.map(key => new Option(key, key)));
+   filter.value = keys.includes(selected) ? selected : '';
+   filter.disabled = !keys.length;
+   renderAudit();
+}
+
+function auditValue(value) {
+   if (value == null) return '—';
+   try {
+      const parsed = JSON.parse(value);
+      if (typeof parsed === 'string' && parsed.trim()) return parsed;
+   } catch { /* Older entries can be plain text. */ }
+   return String(value);
+}
+
+function renderAudit() {
+   if (!window.AUDIT_ENABLED || !currentFile || editorMode !== 'tree') return;
+   const path = selectedPath;
+   const entries = audit.file === currentFile.fileName ? audit.entries : [];
+   const matching = path ? entries.filter(e => e.keyPath === path || e.keyPath.startsWith(path + ':')) : [];
+   const latest = path ? matching[0] : entries[0];
+   const fileScope = !path || audit.scope === 'file';
+   const filter = byId('audit-key-filter');
+   const rows = !fileScope ? matching : filter.value ? entries.filter(e => e.keyPath === filter.value) : entries;
+   const toggle = byId('audit-toggle');
+   toggle.setAttribute('aria-expanded', String(audit.expanded));
+   byId('audit-panel').hidden = byId('audit-resizer').hidden = !audit.expanded;
+   const summary = byId('audit-summary');
+   summary.hidden = false;
+   byId('tree-view').querySelector('[data-was]')?.removeAttribute('data-was');
+   if (!latest) {
+      summary.textContent = audit.message || (path ? 'No recorded changes' : 'No file activity');
+   } else {
+      const before = auditValue(latest.oldValue);
+      const after = auditValue(latest.newValue);
+      const label = latest.keyPath === path ? 'Last change' : latest.keyPath;
+      summary.innerHTML = `<span>${escHtml(label)}</span><code>${escHtml(before)}</code>
+         <span>→</span><code>${escHtml(after)}</code>
+         <time datetime="${escAttr(latest.timestamp)}" title="${escAttr(new Date(latest.timestamp).toLocaleString())}">${timeAgo(latest.timestamp)}</time>`;
+      if (latest.keyPath === path && latest.oldValue != null && !latest.isMasked && before.length <= 35) {
+         const cell = byId('tree-view').querySelector('[tabindex="0"] .tree-value:not(.masked)');
+         if (cell && cell.textContent === after && before !== after) cell.dataset.was = 'was ' + before;
+      }
+   }
+   if (!audit.expanded) return;
+   filter.hidden = !fileScope;
+   byId('audit-selected').disabled = !path;
+   byId('audit-selected').textContent = 'Selected key (' + matching.length + ')';
+   for (const [id, active] of [['audit-selected', !fileScope], ['audit-file', fileScope]]) {
+      byId(id).classList.toggle('active', active);
+      byId(id).setAttribute('aria-pressed', String(active));
+   }
+   byId('audit-context').textContent = fileScope ? currentFile.fileName : 'Follows tree selection';
+   const list = byId('audit-list');
+   list.scrollTop = 0;
+   if (!rows.length) {
+      list.textContent = audit.message || (fileScope ? 'No changes recorded for this file.' : 'No changes recorded for this key or section.');
+      return;
+   }
+   const showPath = fileScope || rows.some(e => e.keyPath !== path);
+   list.innerHTML = `<table><thead><tr><th>Time</th><th>Action</th>${showPath ? '<th>Key path</th>' : ''}
+      <th>Before</th><th>After</th><th aria-label="Restore"></th></tr></thead><tbody>` +
+      rows.map((e, index) => {
+         const action = e.operation.replace(/([A-Z])/g, ' $1');
+         const restore = !window.READONLY && e.canRestore
+            ? `<button class="btn-sm" data-restore="${index}" title="Restore previous value">Restore</button>` : '';
+         return `<tr><td>${escHtml(new Date(e.timestamp).toLocaleString())}</td>
+            <td class="audit-op">${escHtml(action)}</td>
+            ${showPath ? `<td><code>${escHtml(e.keyPath)}</code></td>` : ''}
+            <td><code>${escHtml(auditValue(e.oldValue))}</code></td>
+            <td><code>${escHtml(auditValue(e.newValue))}</code></td><td>${restore}</td></tr>`;
+      }).join('') + '</tbody></table>';
+   list.onclick = event => {
+      const button = event.target.closest('button[data-restore]');
+      if (button) confirmAuditRestore(rows[Number(button.dataset.restore)]);
+   };
+}
+
+function hasDraft(file) {
+   return currentFile?.fileName === file &&
+      (activeEditorPath || (editorMode === 'raw' && getRawEditorContent() !== lastSavedContent));
+}
+
+function confirmAuditRestore(entry) {
+   if (!entry?.canRestore || window.READONLY || audit.restoring) return;
+   const file = audit.file;
+   if (hasDraft(file)) return toast('Save or cancel your current edit before restoring.', 'warn');
+   showModal('Restore previous value?',
+      `<p>Write the value from before ${escHtml(new Date(entry.timestamp).toLocaleString())} to
+      <strong>${escHtml(file)}</strong>? This replaces the current value or recreates a deleted key.</p>
+      <code>${escHtml(entry.keyPath)}</code><pre>${escHtml(entry.oldValue)}</pre>
+      <p>The change will be recorded in the audit log.</p>`,
+      async () => {
+         if (audit.restoring || file !== currentFile?.fileName || hasDraft(file)) return;
+         audit.restoring = true;
+         try {
+            const r = await api('POST', `/files/${enc(file)}/audit/restore`,
+               { keyPath: entry.keyPath, timestamp: entry.timestamp });
+            if (!r.success) throw new Error(r.error);
+            toast('Previous value restored', 'success');
+            if (file === currentFile?.fileName && !hasDraft(file)) {
+               revealedPaths.clear();
+               Object.keys(revealedValues).forEach(key => delete revealedValues[key]);
+               await loadEntries();
+            }
+         } catch (error) { toast(error.message, 'error'); }
+         finally { audit.restoring = false; }
+      });
+   byId('modal-confirm').textContent = 'Restore value';
 }
 
 // ── Keyboard shortcut help (?) ────────────────────────────────────────────
@@ -1348,44 +1709,39 @@ document.addEventListener('keydown', e => {
 });
 
 function showShortcutHelp() {
-   const rows = [
-      ['?', 'Show this help'],
-      ['Ctrl + S', 'Save (Raw JSON editor)'],
-      ['Shift + Alt + F', 'Format JSON (Raw JSON editor)'],
-      ['Enter', 'Save inline edit'],
-      ['Ctrl + Enter', 'Save multi-line inline edit'],
-      ['Escape', 'Cancel inline edit']
-   ].map(([k, d]) => `<tr><td style="padding:4px 12px 4px 0"><kbd class="monospace">${escHtml(k)}</kbd></td><td>${escHtml(d)}</td></tr>`).join('');
-   showModal('Keyboard shortcuts', `<table>${rows}</table>`, () => { });
+   const dialog = document.getElementById('shortcut-help');
+   if (dialog.open || !document.getElementById('modal-backdrop').classList.contains('hidden')) return;
+   if (!dialog.querySelector('table')) {
+      const table = document.getElementById('shortcut-table').cloneNode(true);
+      table.removeAttribute('id');
+      dialog.append(table);
+   }
+   dialog.showModal();
 }
 
-// ── Right sidebar resizer ─────────────────────────────────────────────────
-(function initResizer() {
-   document.addEventListener('DOMContentLoaded', () => {
-      const resizer = document.getElementById('rs-resizer');
-      if (!resizer) return;
-      let startX, startW;
-      resizer.addEventListener('mousedown', e => {
-         _rsResizing = true;
-         startX = e.clientX;
-         startW = document.getElementById('right-sidebar').offsetWidth;
-         document.body.style.userSelect = 'none';
-         document.body.style.cursor = 'col-resize';
-      });
-      document.addEventListener('mousemove', e => {
-         if (!_rsResizing) return;
-         const delta = startX - e.clientX;
-         const newW = Math.max(220, Math.min(600, startW + delta));
-         document.getElementById('right-sidebar').style.width = newW + 'px';
-      });
-      document.addEventListener('mouseup', () => {
-         if (!_rsResizing) return;
-         _rsResizing = false;
-         document.body.style.userSelect = '';
-         document.body.style.cursor = '';
-      });
-   });
-})();
+const guideTabs = [...document.querySelectorAll('#view-guide [role="tab"]')];
+function selectGuideTab(selected) {
+   for (const tab of guideTabs) {
+      const active = tab === selected;
+      tab.tabIndex = active ? 0 : -1;
+      tab.setAttribute('aria-selected', String(active));
+      document.getElementById(tab.getAttribute('aria-controls')).hidden = !active;
+   }
+   selected.focus();
+}
+guideTabs.forEach((tab, index) => {
+   tab.onclick = () => selectGuideTab(tab);
+   tab.onkeydown = event => {
+      const count = guideTabs.length;
+      const next = { ArrowLeft: (index + count - 1) % count, ArrowRight: (index + 1) % count,
+         Home: 0, End: count - 1 }[event.key];
+      if (next === undefined) return;
+      event.preventDefault();
+      selectGuideTab(guideTabs[next]);
+   };
+});
+
+
 
 // ── v1.3: Schema Validation ───────────────────────────────────────────────
 
@@ -1512,6 +1868,7 @@ function toast(msg, type = 'success', dur = 3200) {
 }
 
 function showModal(title, body, onConfirm) {
+   document.getElementById('modal-confirm').textContent = 'Confirm';
    document.getElementById('modal-title').innerHTML = title;
    document.getElementById('modal-body').innerHTML = body;
    document.getElementById('modal-backdrop').classList.remove('hidden');
